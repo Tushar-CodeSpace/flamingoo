@@ -626,6 +626,8 @@ CREATE TABLE runners (
 );
 
 CREATE INDEX idx_runners_status ON runners(status);
+CREATE UNIQUE INDEX idx_runners_token_hash ON runners(token_hash)
+    WHERE token_hash IS NOT NULL;
 
 -- 5. runs: Individual pipeline executions referencing immutable pipeline_versions
 CREATE TABLE runs (
@@ -881,6 +883,7 @@ Base path: `/api/v1`. All request and response bodies are `application/json` unl
 | `POST /runners/{runner_id}/undrain` | User | - | `200 RunnerDetail` |
 | `POST /runners/{runner_id}/disable` | User | - | `200 RunnerDetail` |
 | `DELETE /runners/{runner_id}` | User | - | `204` (`409` if active jobs exist) |
+| `GET /runners/self` | Runner | - | `200 RunnerDetail` (lets agents discover their `runner_id` using only `flr_` bearer token) |
 | `POST /runners/{runner_id}/poll` | Runner | `{ available_slots, host_info? }` (long-poll up to 25s; server ignores client label claims and clamps slots to `max_concurrency - derived_active_jobs`) | `200 { jobs: [LeasedJobPayload] }` (empty array on timeout) |
 | `POST /runners/{runner_id}/heartbeat` | Runner | `{ active_job_ids, host_info? }` (independent background task) | `200 { cancel_job_ids: [JobRunId], status }` |
 | `POST /job-runs/{job_run_id}/logs` | Runner | `{ lease_token, events: [LogEvent] }` (batch <= 500 lines; idempotent `seq > last_accepted_seq`) | `202 { accepted_last_seq }` |
@@ -1038,6 +1041,8 @@ Remote Linux worker hosts may install only `flamingoo-cli` without installing th
 - `/lib/systemd/system/flamingoo-agent.service`: Optional local worker unit running `flamingoo-cli agent` as dedicated unprivileged user `flamingoo-worker` in its own cgroup (`MemoryMax`, `CPUQuota`), with zero read access to `/etc/flamingoo/master.key` or `/var/lib/flamingoo/flamingoo.db`.
 - `/etc/flamingoo/flamingood.toml`: Marked in `conffiles` so `apt upgrade` preserves operator edits (`0640`, `root:flamingoo`).
 - `/etc/flamingoo/master.key`: 32-byte base64 CSPRNG key generated once on initial install (`0600`, `flamingoo:flamingoo`). **Never overwritten on upgrade.**
+- `/etc/flamingoo-worker/agent.toml`: Marked in `conffiles` (`0640`, `root:flamingoo-worker`).
+- `/etc/flamingoo-worker/agent.token` and `/etc/flamingoo-worker/agent.env`: Provisioned once on fresh `flamingoo` meta-package install (`0600`, `flamingoo-worker:flamingoo-worker`); `agent.env` stores `FLAMINGOO_RUNNER_ID=<uuid>` loaded via `EnvironmentFile=-/etc/flamingoo-worker/agent.env` (and agents may also self-discover via `GET /api/v1/runners/self`).
 - `/var/lib/flamingoo/`: Persistent state directory (`flamingoo.db` + WAL, `artifacts/`, `logs/`, `flamingood.lock`, mode `0750`, owned by `flamingoo:flamingoo`).
 - `/var/lib/flamingoo-worker/`: Isolated workspace directory for `flamingoo-agent.service` (`0750`, owned by `flamingoo-worker:flamingoo-worker`).
 - `/var/log/flamingoo/`: Optional file logs (stdout/stderr also go to `journald`).
@@ -1046,14 +1051,18 @@ Security note on Docker executor: neither `flamingoo` nor `flamingoo-worker` is 
 
 ### 11.3 Maintainer Script Semantics
 
-- **`postinst` (`configure`):**
-  1. Creates `flamingoo` system user/group (`--system --home /var/lib/flamingoo --shell /usr/sbin/nologin`) and `flamingoo-worker` system user/group (`--system --home /var/lib/flamingoo-worker --shell /usr/sbin/nologin`) if absent.
-  2. Creates `/etc/flamingoo`, `/etc/flamingoo-worker`, `/var/lib/flamingoo/{artifacts,logs}`, `/var/lib/flamingoo-worker`, and `/var/log/flamingoo` with least-privilege ownership/modes.
-  3. Generates `/etc/flamingoo/master.key` (`0600`) **only if missing** (never overwrites existing key on upgrade).
-  4. On fresh `flamingoo` stack install (`$2` empty and `/etc/flamingoo-worker/agent.token` absent), runs `flamingood init-local-agent` once to register the local `flamingoo-worker` runner and write `/etc/flamingoo-worker/agent.token` (`0600`, `flamingoo-worker:flamingoo-worker`) so `sudo apt install flamingoo` starts with a working isolated local runner immediately out of the box. Never overwrites an existing token on upgrade.
-  5. Runs `systemctl daemon-reload`. On fresh install (`$2` empty), enables and starts `flamingood.service` (and `flamingoo-agent.service` when `agent.token` is provisioned). On upgrade (`$2` non-empty), runs `systemctl try-restart flamingood.service` (and `flamingoo-agent.service` if enabled) so forward-only SQLite migrations and startup reconciliation execute immediately.
-- **`prerm` (`remove`):** Stops and disables `flamingood.service` and `flamingoo-agent.service` gracefully (`SIGTERM` triggers cooperative shutdown).
-- **`postrm` (`purge`):** Removes `/var/lib/flamingoo`, `/var/lib/flamingoo-worker`, `/etc/flamingoo` (including `master.key`), and `/var/log/flamingoo`. Plain `apt remove` leaves all data and config intact.
+Maintainer responsibilities are split per package to respect `dpkg` configuration order and preserve strict UID separation between `flamingoo` and `flamingoo-worker`:
+
+- **`flamingoo-cli`:**
+  - `postinst` (`configure`): Creates `flamingoo-worker` system user/group (`--system --home /var/lib/flamingoo-worker --shell /usr/sbin/nologin`) if absent, creates `/etc/flamingoo-worker` and `/var/lib/flamingoo-worker` (`0750`, `flamingoo-worker:flamingoo-worker`), runs `systemctl daemon-reload`, and on upgrade (`$2` non-empty) runs `systemctl try-restart flamingoo-agent.service` if enabled.
+  - `prerm` (`remove`): Stops and disables `flamingoo-agent.service` gracefully.
+  - `postrm` (`purge`): Removes `/etc/flamingoo-worker` (including `agent.token` and `agent.env`) and `/var/lib/flamingoo-worker`. Plain `apt remove` leaves worker config and state intact.
+- **`flamingood`:**
+  - `postinst` (`configure`): Creates `flamingoo` system user/group (`--system --home /var/lib/flamingoo --shell /usr/sbin/nologin`) if absent, creates `/etc/flamingoo`, `/var/lib/flamingoo/{artifacts,logs}`, and `/var/log/flamingoo` with least-privilege ownership/modes, generates `/etc/flamingoo/master.key` (`0600`, `flamingoo:flamingoo`) **only if missing**, runs `systemctl daemon-reload`, enables/starts `flamingood.service` on fresh install, and runs `systemctl try-restart flamingood.service` on upgrade so forward-only SQLite migrations and startup reconciliation execute immediately.
+  - `prerm` (`remove`): Stops and disables `flamingood.service` gracefully (`SIGTERM` triggers cooperative shutdown).
+  - `postrm` (`purge`): Removes `/var/lib/flamingoo`, `/etc/flamingoo` (including `master.key`), and `/var/log/flamingoo`. Plain `apt remove` leaves all controller data and config intact.
+- **`flamingoo` (meta-package — `dpkg` guarantees this runs strictly after both `flamingood` and `flamingoo-cli` are configured):**
+  - `postinst` (`configure`): On fresh install (`$2` empty and `/etc/flamingoo-worker/agent.token` absent), temporarily stops `flamingood.service` if active (with a shell `EXIT` trap to restart it), executes `runuser -u flamingoo -- flamingood init-local-agent` (acquiring and releasing `/var/lib/flamingoo/flamingood.lock` cleanly while offline so the single-process `flock` invariant holds and `flamingoo.db`/`-wal`/`-shm` stay owned by `flamingoo:flamingoo`). The command registers the local `flamingoo-worker` runner and emits `(runner_id, token)` to stdout; `postinst` writes `/etc/flamingoo-worker/agent.token` and `/etc/flamingoo-worker/agent.env` (`FLAMINGOO_RUNNER_ID=<uuid>`) with mode `0600` owned by `flamingoo-worker:flamingoo-worker`, starts `flamingood.service`, and then enables and starts `flamingoo-agent.service`. Never overwrites an existing token or `agent.env` on upgrade.
 
 ### 11.4 Signed APT Repository and Release Automation
 
