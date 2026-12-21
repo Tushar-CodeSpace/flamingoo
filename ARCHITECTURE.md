@@ -2,7 +2,7 @@
 
 ## 1. High-Level System Architecture
 
-`flamingoo` runs as a single controller process (`flamingood`) backed by SQLite (WAL mode) and local filesystem storage for logs, artifacts, and ephemeral workspaces. An embedded local runner runs inside `flamingood` by default; optional remote worker agents (`flamingoo-cli agent`) connect outbound via HTTP/HTTPS long-polling.
+`flamingoo` runs as a single controller process (`flamingood`) backed by SQLite (WAL mode) and local filesystem storage for logs, artifacts, and ephemeral workspaces. By default in Linux APT installs, local build execution runs in a separate `flamingoo-agent.service` (`flamingoo-worker` UID) polling outbound over loopback HTTP; embedded `LocalShell` execution inside `flamingood` is strictly opt-in (`--allow-embedded-shell`). Optional remote worker agents (`flamingoo-cli agent`) connect outbound via HTTP/HTTPS long-polling.
 
 ```mermaid
 flowchart TD
@@ -307,18 +307,19 @@ pub struct LeasedJobPayload {
 
 #[async_trait::async_trait]
 pub trait JobQueue: Send + Sync {
-    /// Atomically selects and leases up to `available_slots` queued jobs matching
+    /// Atomically selects and leases up to `requested_slots` queued jobs matching
     /// the runner's **server-stored** `labels_json` (superset) while respecting
     /// global concurrency caps and `max_concurrency - derived_active_jobs`.
     /// Ordered by `priority DESC, queued_at ASC, id ASC`.
-    /// An in-memory dispatch index filters candidate job IDs before acquiring `writer_pool`.
+    /// Routed through a single in-process `Dispatcher` actor holding the in-memory
+    /// dispatch index; index mutations occur strictly after SQLite commit succeeds.
     async fn lease_next(
         &self,
         runner_id: RunnerId,
         requested_slots: u32,
         global_active_cap: u32,
         lease_ttl_secs: u64,
-    ) -> Result<Vec<LeasedJob>, CoreError>;
+    ) -> Result<Vec<LeasedJobPayload>, CoreError>;
 
     /// Extends active leases held by `runner_id` and returns any job IDs
     /// whose desired state is now `cancelling`.
@@ -359,13 +360,14 @@ pub struct LogEvent {
     pub text: String,      // Always redacted before leaving the runner
 }
 
-#[derive(Debug, Clone)]
+/// Deliberately omits `#[derive(Debug)]` so decrypted secrets cannot leak via `{:?}`.
+#[derive(Clone)]
 pub struct RunnerContext {
     pub instance_id: String,
     pub leased_job: LeasedJob,
     pub workspace_dir: PathBuf,
     pub artifact_download_dir: PathBuf,
-    pub decrypted_secrets: BTreeMap<String, String>, // Never logged or persisted
+    pub decrypted_secrets: BTreeMap<String, zeroize::Zeroizing<String>>, // Never logged or persisted
     pub log_tx: mpsc::Sender<LogEvent>,
     pub cancel: CancellationToken,
     pub grace_period_secs: u64,
@@ -600,6 +602,8 @@ CREATE TABLE triggers (
 );
 
 CREATE INDEX idx_triggers_pipeline ON triggers(pipeline_id);
+CREATE UNIQUE INDEX idx_triggers_webhook_unique ON triggers(pipeline_id)
+    WHERE kind = 'webhook';
 CREATE INDEX idx_triggers_cron_due ON triggers(kind, enabled, next_run_at)
     WHERE kind = 'cron' AND enabled = 1;
 
@@ -650,7 +654,7 @@ CREATE TABLE runs (
     updated_at         TEXT NOT NULL,
     UNIQUE(pipeline_id, run_number),
     FOREIGN KEY (pipeline_id, pipeline_version)
-        REFERENCES pipeline_versions(pipeline_id, version) ON DELETE RESTRICT
+        REFERENCES pipeline_versions(pipeline_id, version) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_runs_pipeline_created ON runs(pipeline_id, created_at DESC);
@@ -810,7 +814,7 @@ CREATE INDEX idx_api_tokens_active ON api_tokens(token_hash)
     WHERE revoked_at IS NULL;
 ```
 
-Note on `sessions`: Admin UI login sessions use stateless HMAC-SHA256-signed HTTP-only cookies containing `username`, `issued_at`, `expires_at`, and `session_epoch` (signed with an HKDF subkey `flamingoo-session-v1` derived from the master key). Logging out increments `settings.session_epoch`, immediately revoking prior cookies without per-request DB session writes. Multi-user login and per-user RBAC remain deferred to v2.
+Note on `sessions`: Admin UI login sessions use stateless HMAC-SHA256-signed HTTP-only cookies containing `username`, `issued_at`, `expires_at`, and `session_epoch` (signed with an HKDF subkey `flamingoo-session-v1` derived from the master key). `session_epoch` is loaded from `settings` at startup and cached in an `AtomicU64`; logging out increments both `settings.session_epoch` and the cached `AtomicU64`, immediately revoking prior cookies with zero per-request SQLite reads. Multi-user login and per-user RBAC remain deferred to v2.
 
 ---
 
@@ -907,8 +911,9 @@ data: {"job_run_id":"0193...","last_seq":1042}
 ```
 
 Delivery model (eliminates subscribe-vs-replay gaps and slow-client lag drops):
-- Active logs are appended to `<data_dir>/logs/<run_id>/<job_run_id>.log.ndjson` alongside a fixed-width 16-byte `(seq: u64, byte_offset: u64)` sidecar index (`.idx`) updated every 100 lines.
+- Active logs are appended to `<data_dir>/logs/<run_id>/<job_run_id>.log.ndjson` alongside a fixed-width 16-byte `(seq: u64, byte_offset: u64)` sidecar index (`.idx`) written strictly **after** flushing `.log.ndjson` every 100 lines. On crash recovery or read, readers ignore any unterminated trailing NDJSON line and truncate incomplete trailing `< 16`-byte `.idx` records to a 16-byte alignment boundary.
 - Each append updates an in-memory `log_last_seq` watermark and calls `notify_waiters()` on a per-job `tokio::sync::Notify` (SQLite `job_runs.log_last_seq` is flushed only on step/job completion or a 5s checkpoint).
+- Once a job hits the `50 MB` log cap, the runner emits a single system truncation event and continues **draining** child stdout/stderr to a discard sink until exit (skipping redaction/persistence/SSE) so the child never deadlocks on a full pipe buffer or dies with `SIGPIPE`.
 - SSE handlers seek via `.idx` to `from_seq` / `Last-Event-ID`, stream lines sequentially to EOF, and wait on `Notify` until new bytes arrive or the job reaches terminal state (emitting `event: eof`).
 
 Heartbeat comment `: ping\n\n` every 15 seconds keeps reverse proxies from closing idle streams.
@@ -1021,7 +1026,7 @@ Packages are built from the Cargo workspace using `cargo-deb` (with `ui/dist` bu
 |---|---|---|
 | `flamingoo` | Meta-package for single-node local controller + CLI setup | `flamingood (= ${binary:Version})`, `flamingoo-cli (= ${binary:Version})` |
 | `flamingood` | `/usr/bin/flamingood`, `/lib/systemd/system/flamingood.service`, `/etc/flamingoo/flamingood.toml` (`conffile`), maintainer scripts | `libc6`, `ca-certificates`, `openssl`, `systemd` |
-| `flamingoo-cli` | `/usr/bin/flamingoo-cli` (CLI client and `flamingoo-cli agent` remote worker binary) | `libc6`, `ca-certificates` |
+| `flamingoo-cli` | `/usr/bin/flamingoo-cli` (CLI client and `flamingoo-cli agent`), `/lib/systemd/system/flamingoo-agent.service`, `/etc/flamingoo-worker/agent.toml` (`conffile`) | `libc6`, `ca-certificates`, `systemd` |
 
 Remote Linux worker hosts may install only `flamingoo-cli` without installing the controller daemon.
 
@@ -1043,9 +1048,10 @@ Security note on Docker executor: neither `flamingoo` nor `flamingoo-worker` is 
 
 - **`postinst` (`configure`):**
   1. Creates `flamingoo` system user/group (`--system --home /var/lib/flamingoo --shell /usr/sbin/nologin`) and `flamingoo-worker` system user/group (`--system --home /var/lib/flamingoo-worker --shell /usr/sbin/nologin`) if absent.
-  2. Creates `/etc/flamingoo`, `/var/lib/flamingoo/{artifacts,logs}`, `/var/lib/flamingoo-worker`, and `/var/log/flamingoo` with least-privilege ownership/modes.
+  2. Creates `/etc/flamingoo`, `/etc/flamingoo-worker`, `/var/lib/flamingoo/{artifacts,logs}`, `/var/lib/flamingoo-worker`, and `/var/log/flamingoo` with least-privilege ownership/modes.
   3. Generates `/etc/flamingoo/master.key` (`0600`) **only if missing** (never overwrites existing key on upgrade).
-  4. Runs `systemctl daemon-reload`. On fresh install (`$2` empty), enables and starts `flamingood.service`. On upgrade (`$2` non-empty), runs `systemctl try-restart flamingood.service` (and `flamingoo-agent.service` if enabled) so forward-only SQLite migrations and startup reconciliation execute immediately.
+  4. On fresh `flamingoo` stack install (`$2` empty and `/etc/flamingoo-worker/agent.token` absent), runs `flamingood init-local-agent` once to register the local `flamingoo-worker` runner and write `/etc/flamingoo-worker/agent.token` (`0600`, `flamingoo-worker:flamingoo-worker`) so `sudo apt install flamingoo` starts with a working isolated local runner immediately out of the box. Never overwrites an existing token on upgrade.
+  5. Runs `systemctl daemon-reload`. On fresh install (`$2` empty), enables and starts `flamingood.service` (and `flamingoo-agent.service` when `agent.token` is provisioned). On upgrade (`$2` non-empty), runs `systemctl try-restart flamingood.service` (and `flamingoo-agent.service` if enabled) so forward-only SQLite migrations and startup reconciliation execute immediately.
 - **`prerm` (`remove`):** Stops and disables `flamingood.service` and `flamingoo-agent.service` gracefully (`SIGTERM` triggers cooperative shutdown).
 - **`postrm` (`purge`):** Removes `/var/lib/flamingoo`, `/var/lib/flamingoo-worker`, `/etc/flamingoo` (including `master.key`), and `/var/log/flamingoo`. Plain `apt remove` leaves all data and config intact.
 
