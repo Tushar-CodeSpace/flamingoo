@@ -128,7 +128,10 @@ grep -rnE "TBD|FIXME" REQUIREMENTS.md ARCHITECTURE.md AGENTS.md || true
 4. **Secret Redaction Before Persistence:** No stdout/stderr chunk may touch disk (`logs/*.ndjson`) or the SSE broadcast hub before passing through `SecretRedactor`.
 5. **Constant-Time Crypto Checks:** Webhook HMAC signatures and bearer tokens must be verified using `subtle::ConstantTimeEq`, never `==` on strings or slices.
 6. **Path Traversal Protection:** Canonicalize and verify containment inside the job workspace root before reading, archiving, extracting, or deleting any file path derived from YAML, API input, or tar entries.
-7. **Audit Every Mutation:** State-changing control-plane and security events must append a row to `audit_events` (without plaintext secrets).
+7. **Audit Every Mutation:** State-changing control-plane and security events must append a row to `audit_events` synchronously inside the mutation transaction (without plaintext secrets).
+8. **Server-Authoritative Runner & Artifact Auth:** `/poll` must always match against SQLite `runners.labels_json` and clamp slots to `max_concurrency - derived_active_jobs`. Runner artifact downloads must verify an active lease declaring that artifact in `artifacts.download`.
+9. **Idempotent Bounded Log Ingestion:** Reject or ignore retried log batches where `seq <= last_accepted_seq`; enforce per-line (`64 KiB`) and per-job (`50 MB`) caps before appending to disk.
+10. **Controller/Worker UID Separation:** Keep `flamingood.service` (`flamingoo` UID owning `master.key`/`flamingoo.db`) separate from `flamingoo-agent.service` (`flamingoo-worker` UID). Embedded `LocalShell` stays opt-in (`--allow-embedded-shell`) and is never treated as secret-isolated.
 
 ---
 
@@ -144,5 +147,7 @@ grep -rnE "TBD|FIXME" REQUIREMENTS.md ARCHITECTURE.md AGENTS.md || true
 - **Silent errors:** Never swallow DB, crypto, or cleanup errors with `let _ = ...` unless failure is explicitly expected and logged (e.g., `ESRCH` when killing an already-exited PID).
 - **TypeScript drift:** Never add `.ts`, `.tsx`, `@types/*`, or `tsconfig.json` inside `ui/`.
 - **Master key inside SQLite:** Never persist `FLAMINGOO_MASTER_KEY` in the database or config files committed to git.
-- **Destructive `.deb` upgrades:** Never overwrite `/etc/flamingoo/master.key` or `/etc/flamingoo/flamingood.toml` in `postinst`, never delete `/var/lib/flamingoo` on `apt remove` (only on `apt purge`), and never add `flamingoo` to the `docker` group automatically during install.
+- **Denormalized runner slot counters:** Never persist a mutable `runners.active_jobs` column; derive active count via `idx_job_runs_runner_active`.
+- **In-memory buffering of artifact uploads:** Always stream multipart uploads directly to disk while computing SHA-256 and validating tar headers before committing metadata.
+- **Destructive `.deb` upgrades:** Never overwrite `/etc/flamingoo/master.key` or `/etc/flamingoo/flamingood.toml` in `postinst`, never delete `/var/lib/flamingoo` on `apt remove` (only on `apt purge`), and never add `flamingoo` or `flamingoo-worker` to the `docker` group automatically during install.
 - **Signing keys in git:** Never commit APT GPG private keys or passphrases to the repository; load them exclusively from GitHub Actions Secrets during tagged releases.
