@@ -4,64 +4,49 @@
 
 `flamingoo` runs as a single controller process (`flamingood`) backed by SQLite (WAL mode) and local filesystem storage for logs, artifacts, and ephemeral workspaces. An embedded local runner runs inside `flamingood` by default; optional remote worker agents (`flamingoo-cli agent`) connect outbound via HTTP/HTTPS long-polling.
 
-```text
-+------------------------------------------------------------------------------+
-|                              External Clients                                |
-|  Web Browser (React JS UI)     flamingoo-cli        Git Provider (Webhook)   |
-+-------------+------------------------+------------------------+--------------+
-              | HTTP / SSE             | HTTP + Bearer          | POST + HMAC
-              v                        v                        v
-+------------------------------------------------------------------------------+
-|                        flamingood (Controller Process)                       |
-|                                                                              |
-|  +------------------------------------------------------------------------+  |
-|  | Axum HTTP Server & Middleware                                          |  |
-|  | - Auth (Argon2id Session Cookie + CSRF / Bearer Token / Runner Token)  |  |
-|  | - Webhook HMAC Verifier (raw body, constant-time compare)              |  |
-|  | - REST API (/api/v1/*) + SSE Log/Event Streams + Static UI (ui/dist)   |  |
-|  +----------+--------------------------+------------------------+---------+  |
-|             |                          |                        |            |
-|             v                          v                        v            |
-|  +--------------------+    +----------------------+    +------------------+  |
-|  | Pipeline Service   |    | Cron Scheduler Loop  |    | Event Hub        |  |
-|  | - PipelineParser   |    | - UTC cron evaluator |    | - Broadcast bus  |  |
-|  | - DagPlanner       |    | - Idempotency keys   |    | - Per-job log    |  |
-|  | - SecretVault      |    |                      |    |   fanout (SSE)   |  |
-|  +---------+----------+    +----------+-----------+    +--------+---------+  |
-|            |                          |                         ^            |
-|            +------------+-------------+                         |            |
-|                         v                                       |            |
-|            +----------------------------------------+           |            |
-|            | Dispatcher & JobQueue                  |           |            |
-|            | - Global & concurrency-group limits    |           |            |
-|            | - Priority FIFO selection              |           |            |
-|            | - Label superset matcher               |           |            |
-|            | - Lease reaper & DAG unblocker         |           |            |
-|            +------+------------------------+--------+           |            |
-|                   |                        |                    |            |
-|                   v                        v                    |            |
-|    +---------------------------+  +------------------------+    |            |
-|    | Embedded Local Runner     |  | Remote Agent Endpoint  |    |            |
-|    | - LocalShell (pgid)       |  | - Long-poll /poll      |    |            |
-|    | - DockerContainer (bollard)| | - /heartbeat & /logs   +----+            |
-|    | - SecretRedactor (AC)     +--+ - /artifacts & /done   |                 |
-|    +-------------+-------------+  +------------------------+                 |
-|                  |                             ^                             |
-|                  |                             | Outbound HTTP/HTTPS         |
-|  +---------------v-----------------------------+--------------------------+  |
-|  | Storage Layer & Janitor                                                |  |
-|  | - SQLite WAL (sqlx: 1 writer conn, 4 reader conns, busy_timeout=5000)  |  |
-|  | - Filesystem: <data_dir>/{workspaces,artifacts,logs,flamingood.lock}   |  |
-|  | - Periodic retention pruner (workspaces, artifacts, logs)              |  |
-|  +------------------------------------------------------------------------+  |
-+------------------------------------------------------------------------------+
-                                                 |
-                                    +------------+-------------+
-                                    | Remote Host              |
-                                    | flamingoo-cli agent      |
-                                    | - LocalShell / Docker    |
-                                    | - Labels: ["gpu","linux"]|
-                                    +--------------------------+
+```mermaid
+flowchart TD
+    subgraph clients["External Clients"]
+        browser["Web Browser (React JS UI)"]
+        cli["flamingoo-cli"]
+        git["Git Provider (Webhook)"]
+    end
+
+    subgraph controller["flamingood (Controller Process)"]
+        http["Axum HTTP Server (Auth, CSRF, HMAC, REST /api/v1, SSE, Static UI)"]
+        pipeline["Pipeline Service (PipelineParser, DagPlanner, SecretVault)"]
+        scheduler["Cron Scheduler Loop (UTC cron evaluator, idempotency keys)"]
+        events["Event Hub (Broadcast bus, per-job SSE log fanout)"]
+        dispatcher["Dispatcher and JobQueue (Concurrency caps, priority FIFO, label matcher, lease reaper)"]
+        local["Embedded Local Runner (LocalShell pgid, DockerContainer bollard, SecretRedactor)"]
+        remote_api["Remote Agent Endpoints (/poll, /heartbeat, /logs, /artifacts, /done)"]
+        storage["Storage Layer and Janitor (SQLite WAL via sqlx, workspaces, artifacts, logs, flock)"]
+    end
+
+    subgraph remote["Remote Host"]
+        agent["flamingoo-cli agent (LocalShell / Docker, labels)"]
+    end
+
+    browser -->|"HTTP / SSE"| http
+    cli -->|"HTTP + Bearer"| http
+    git -->|"POST + HMAC"| http
+
+    http --> pipeline
+    http --> scheduler
+    events -->|"SSE streams"| http
+
+    pipeline --> dispatcher
+    scheduler --> dispatcher
+
+    dispatcher --> local
+    dispatcher --> remote_api
+    dispatcher --> storage
+
+    local --> events
+    remote_api --> events
+    local --> storage
+
+    agent -->|"Outbound HTTP / HTTPS"| remote_api
 ```
 
 ---
@@ -425,14 +410,21 @@ All state transitions are validated in `flamingoo_core::state` inside SQLite wri
 
 ### 4.1 `RunState`
 
-```text
-  pending --> queued --> running --> succeeded
-                |           |
-                |           +------> failed
-                |           +------> timed_out
-                |           +------> cancelling --> cancelled
-                |                        |
-                +------------------------+--> cancelled
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> queued
+    queued --> running
+    queued --> cancelled
+    running --> succeeded
+    running --> failed
+    running --> timed_out
+    running --> cancelling
+    cancelling --> cancelled
+    succeeded --> [*]
+    failed --> [*]
+    timed_out --> [*]
+    cancelled --> [*]
 ```
 
 Terminal states (immutable): `succeeded`, `failed`, `cancelled`, `timed_out`.
@@ -449,15 +441,27 @@ Rules:
 
 ### 4.2 `JobRunState`
 
-```text
-  blocked --> queued --> assigned --> running --> succeeded
-     |          |           |            |
-     |          |           |            +------> failed
-     |          |           |            +------> timed_out
-     |          |           +------------+------> cancelling --> cancelled
-     |          +---------------------------------------------> cancelled
-     +--------------------------------------------------------> skipped
-     +--------------------------------------------------------> cancelled
+```mermaid
+stateDiagram-v2
+    [*] --> blocked
+    [*] --> queued
+    blocked --> queued
+    blocked --> skipped
+    blocked --> cancelled
+    queued --> assigned
+    queued --> cancelled
+    assigned --> running
+    assigned --> cancelling
+    running --> succeeded
+    running --> failed
+    running --> timed_out
+    running --> cancelling
+    cancelling --> cancelled
+    succeeded --> [*]
+    failed --> [*]
+    timed_out --> [*]
+    skipped --> [*]
+    cancelled --> [*]
 ```
 
 Terminal states (immutable): `succeeded`, `failed`, `cancelled`, `skipped`, `timed_out`.
@@ -466,13 +470,21 @@ Note on `assigned`: distinguishes a leased job currently downloading artifacts o
 
 ### 4.3 `StepRunState`
 
-```text
-  pending --> running --> succeeded
-     |           +------> failed
-     |           +------> timed_out
-     |           +------> cancelled
-     +------------------> skipped
-     +------------------> cancelled
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> running
+    pending --> skipped
+    pending --> cancelled
+    running --> succeeded
+    running --> failed
+    running --> timed_out
+    running --> cancelled
+    succeeded --> [*]
+    failed --> [*]
+    timed_out --> [*]
+    skipped --> [*]
+    cancelled --> [*]
 ```
 
 ### 4.4 `RunnerStatus`
