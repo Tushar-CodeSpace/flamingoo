@@ -39,6 +39,7 @@ Design priorities (in order):
 | Secrets | Encrypted-at-rest secrets (global or per-pipeline scope), injected as env vars, redacted in logs | `XChaCha20-Poly1305` with external master key; masking across chunk boundaries |
 | Auth | Single-admin local login (Argon2id + opaque session cookie), static API bearer tokens, per-runner tokens | Fail-closed when unauthenticated; loopback-only bind (`127.0.0.1:8080`) by default |
 | Dashboard (`ui/`) | Pipelines, Queue/Runs, DAG & Live Log Viewer, Artifacts, Runners, Secrets | Plain JS Vite + React + `@xyflow/react` |
+| Linux APT Packaging | Signed Debian/Ubuntu `.deb` packages and APT repository for install and upgrade | Linux only (`amd64`, `arm64`); `sudo apt install flamingoo` and `sudo apt update && sudo apt upgrade` via GitHub Pages GPG-signed APT repo |
 
 ### 2.2 Explicit Non-Goals (Out of Scope for v1)
 
@@ -64,6 +65,7 @@ Design priorities (in order):
 | YAML Parser | `serde_yaml_ng` + `serde_json` canonical snapshot | Archived `serde_yaml` 0.9 | Avoids relying on an archived upstream crate while retaining `serde` compatibility and strict `deny_unknown_fields` validation. |
 | Frontend Stack | Vite + React plain JS (`.jsx`/`.js`) + CSS Modules | TypeScript + Tailwind | Matches explicit constraint, minimizes toolchain complexity, fast incremental builds. Trade-off: no compile-time static type checking in UI (mitigated by JSDoc prop shapes and API contract tests). |
 | Secret Key Storage | External key file or env var | Key stored in SQLite | Prevents database backup leaks from exposing plaintext secrets. Trade-off: operator must back up the master key separately. |
+| Linux Distribution | GitHub Pages GPG-signed APT repo + `cargo-deb` | Launchpad PPA / Cloudsmith / tarball-only | Zero external vendor cost, integrates with GitHub Releases, enables native `sudo apt install` and `sudo apt update && sudo apt upgrade` on Debian/Ubuntu. Trade-off: one-time keyring + sources.list setup; operator manages one APT signing GPG key in GitHub Secrets. |
 
 ---
 
@@ -134,6 +136,11 @@ Every requirement has a unique ID, testable acceptance criteria, and priority (`
 - **FR-26 (`SHOULD`) — Re-run / Retry Failed Run:** Triggering a re-run creates a new run referencing the original `pipeline_version` and `inputs` (full re-run in v1; partial failed-job-only re-run is optional v1.1).
 - **FR-27 (`MUST`) — CLI Operations:** `flamingoo-cli` supports `validate <file.yaml>`, `dag <file.yaml>`, `run trigger`, `run cancel`, `run logs --follow`, `secret set/list/rm`, `runner list/drain`, and `agent --server <url> --token <tok> --labels <csv>`.
 
+### 3.8 Linux APT Packaging and Distribution
+
+- **FR-28 (`MUST`) — Linux APT Install:** `flamingoo` must publish GPG-signed `.deb` packages for Linux (`amd64` and `arm64`, Ubuntu 22.04/24.04 LTS and Debian 12) so operators can install the full local controller stack via `sudo apt install flamingoo` or install only the remote worker/client via `sudo apt install flamingoo-cli`.
+- **FR-29 (`MUST`) — Safe In-Place APT Upgrade & Purge:** Running `sudo apt update && sudo apt upgrade` must upgrade binaries cleanly without overwriting `/etc/flamingoo/flamingood.toml` (marked as `conffile`) or `/etc/flamingoo/master.key`, trigger `systemctl try-restart flamingood.service` so forward-only SQLite migrations and startup reconciliation execute automatically, preserve all data under `/var/lib/flamingoo` on `apt remove`, and delete config/data/master key only on `apt purge`.
+
 ---
 
 ## 4. Non-Functional Requirements
@@ -151,6 +158,7 @@ Every requirement has a unique ID, testable acceptance criteria, and priority (`
 | NFR-09 | Security Defaults | Default bind `127.0.0.1:8080`. Master key file permissions must be `0600` (refuse startup if group/world-readable on Unix unless explicitly overridden). CSRF header enforced for cookie-authenticated mutations. | Security unit & API smoke tests |
 | NFR-10 | Portability & Build | Clean build on Ubuntu 22.04/24.04 LTS x86_64 and arm64 using stable Rust toolchain and Node.js 20+ LTS. Zero TypeScript compiler dependency. | CI / local clean-build check |
 | NFR-11 | Accessibility & Localization | All documentation, source code, comments, logs, and API error messages are strictly English-only with zero emojis. | Static grep check in review |
+| NFR-12 | Linux-Only Packaging Scope | v1 targets Linux exclusively (`amd64` and `arm64` `.deb` packages with `systemd`). Windows and macOS installers are out of scope for v1. | Release workflow matrix and clean container install/upgrade test |
 
 ---
 
