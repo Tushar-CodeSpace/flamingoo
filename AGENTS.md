@@ -47,6 +47,17 @@ cargo check -p flamingood --features embed-ui
 cd ui && npm ci && npm run build
 ```
 
+### Linux APT Packaging Verification (When Changing `packaging/` or `[package.metadata.deb]`)
+```bash
+# Build .deb packages locally (requires cargo-deb on Linux)
+cargo deb -p flamingood --features embed-ui
+cargo deb -p flamingoo-cli
+
+# Inspect package metadata, conffiles, and maintainer scripts
+dpkg-deb -I target/debian/*.deb
+dpkg-deb -c target/debian/*.deb
+```
+
 ### Docker-Dependent Tests
 Tests requiring `/var/run/docker.sock` are marked `#[ignore]` or guarded by a socket availability helper so standard CI without Docker passes cleanly. Run them explicitly on Docker-enabled hosts:
 ```bash
@@ -133,3 +144,5 @@ grep -rnE "TBD|FIXME" REQUIREMENTS.md ARCHITECTURE.md AGENTS.md || true
 - **Silent errors:** Never swallow DB, crypto, or cleanup errors with `let _ = ...` unless failure is explicitly expected and logged (e.g., `ESRCH` when killing an already-exited PID).
 - **TypeScript drift:** Never add `.ts`, `.tsx`, `@types/*`, or `tsconfig.json` inside `ui/`.
 - **Master key inside SQLite:** Never persist `FLAMINGOO_MASTER_KEY` in the database or config files committed to git.
+- **Destructive `.deb` upgrades:** Never overwrite `/etc/flamingoo/master.key` or `/etc/flamingoo/flamingood.toml` in `postinst`, never delete `/var/lib/flamingoo` on `apt remove` (only on `apt purge`), and never add `flamingoo` to the `docker` group automatically during install.
+- **Signing keys in git:** Never commit APT GPG private keys or passphrases to the repository; load them exclusively from GitHub Actions Secrets during tagged releases.

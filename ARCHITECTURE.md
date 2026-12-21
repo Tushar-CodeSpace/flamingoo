@@ -936,3 +936,93 @@ Built with **Vite + React 18 in plain JavaScript** (`.jsx`/`.js`, zero TypeScrip
 | **Log Streaming & Replay Tests** | `crates/flamingood` (integration) | Connects SSE client mid-run, verifies zero dropped/duplicate `seq` numbers, disconnects, writes 200 lines, reconnects with `Last-Event-ID`, verifies seamless catch-up + live tail + `eof` event. Scans entire `<data_dir>` to verify zero plaintext secrets exist. |
 | **API Smoke Tests** | `crates/flamingood` (integration) | Full lifecycle: healthz/readyz -> login (cookie + CSRF enforced) -> create secret -> create pipeline -> trigger manual run -> verify webhook HMAC accept/dedupe/reject -> poll/complete via simulated remote agent -> download artifact & verify SHA-256 -> drain/undrain runner -> inspect audit events -> run manual prune. |
 | **UI Build & Smoke Check** | `ui/` | `npm run build` succeeds with zero errors and emits `ui/dist`. Static asset serving test confirms `flamingood` serves SPA `index.html` fallback for client routes. |
+| **APT Package Install & Upgrade** | `packaging/` (Docker Ubuntu 22.04/24.04) | Installs `.deb` from local APT index (`apt install flamingoo`), verifies `flamingood` starts under system user `flamingoo`, verifies `master.key` mode `0600`, upgrades to version+1 via `apt upgrade`, asserts `flamingood.toml` and `master.key` are unchanged, asserts `apt remove` keeps `/var/lib/flamingoo`, and asserts `apt purge` removes state cleanly. |
+
+---
+
+## 11. Linux APT Packaging and Upgrade Architecture
+
+v1 targets **Linux only** (Ubuntu 22.04/24.04 LTS and Debian 12, architectures `amd64` and `arm64`, `systemd`). Windows and macOS packaging are out of scope.
+
+### 11.1 Package Layout
+
+Packages are built from the Cargo workspace using `cargo-deb` (with `ui/dist` built first and compiled into `flamingood` via `--features embed-ui`, eliminating any runtime Node.js dependency):
+
+| Debian Package | Contents | Depends On |
+|---|---|---|
+| `flamingoo` | Meta-package for single-node local controller + CLI setup | `flamingood (= ${binary:Version})`, `flamingoo-cli (= ${binary:Version})` |
+| `flamingood` | `/usr/bin/flamingood`, `/lib/systemd/system/flamingood.service`, `/etc/flamingoo/flamingood.toml` (`conffile`), maintainer scripts | `libc6`, `ca-certificates`, `openssl`, `systemd` |
+| `flamingoo-cli` | `/usr/bin/flamingoo-cli` (CLI client and `flamingoo-cli agent` remote worker binary) | `libc6`, `ca-certificates` |
+
+Remote Linux worker hosts may install only `flamingoo-cli` without installing the controller daemon.
+
+### 11.2 Installed Filesystem Layout
+
+- `/usr/bin/flamingood`: Controller binary (embedded UI assets via `embed-ui`).
+- `/usr/bin/flamingoo-cli`: CLI and remote polling agent binary.
+- `/lib/systemd/system/flamingood.service`: Systemd unit running as dedicated unprivileged system user `flamingoo` (`NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/flamingoo /var/log/flamingoo`).
+- `/etc/flamingoo/flamingood.toml`: Marked in `conffiles` so `apt upgrade` preserves operator edits (`0640`, `root:flamingoo`).
+- `/etc/flamingoo/master.key`: 32-byte base64 CSPRNG key generated once on initial install (`0600`, `flamingoo:flamingoo`). **Never overwritten on upgrade.**
+- `/var/lib/flamingoo/`: Persistent state directory (`flamingoo.db` + WAL, `workspaces/`, `artifacts/`, `logs/`, `flamingood.lock`, mode `0750`).
+- `/var/log/flamingoo/`: Optional file logs (stdout/stderr also go to `journald`).
+
+Security note on Docker executor: `flamingood` is **not** automatically added to the `docker` group during install because membership in `docker` grants root-equivalent host privileges. Operators opting into local `DockerContainer` execution run `sudo usermod -aG docker flamingoo && sudo systemctl restart flamingood` explicitly.
+
+### 11.3 Maintainer Script Semantics
+
+- **`postinst` (`configure`):**
+  1. Creates `flamingoo` system user/group (`--system --home /var/lib/flamingoo --shell /usr/sbin/nologin`) if absent.
+  2. Creates `/etc/flamingoo`, `/var/lib/flamingoo/{workspaces,artifacts,logs}`, and `/var/log/flamingoo` with least-privilege ownership/modes.
+  3. Generates `/etc/flamingoo/master.key` (`0600`) **only if missing** (never overwrites existing key on upgrade).
+  4. Runs `systemctl daemon-reload`. On fresh install (`$2` empty), enables and starts `flamingood.service`. On upgrade (`$2` non-empty), runs `systemctl try-restart flamingood.service` so forward-only SQLite migrations and startup reconciliation execute immediately.
+- **`prerm` (`remove`):** Stops and disables `flamingood.service` gracefully (`SIGTERM` triggers cooperative shutdown).
+- **`postrm` (`purge`):** Removes `/var/lib/flamingoo`, `/etc/flamingoo` (including `master.key`), and `/var/log/flamingoo`. Plain `apt remove` leaves all data and config intact.
+
+### 11.4 Signed APT Repository and Release Automation
+
+GitHub Actions (`release-apt.yml`, triggered on tags matching `v*.*.*`):
+1. Builds `ui/dist` (`cd ui && npm ci && npm run build`).
+2. Cross-compiles / builds `amd64` and `arm64` release binaries (`flamingood --features embed-ui`, `flamingoo-cli`).
+3. Packages `flamingood`, `flamingoo-cli`, and the `flamingoo` meta-package into `.deb` files via `cargo-deb` and publishes them to the GitHub Release.
+4. Updates the APT repository directory published via **GitHub Pages** (`https://tushar-codespace.github.io/flamingoo/apt`):
+   - `flamingoo-archive-keyring.gpg` (public GPG signing key)
+   - `pool/main/f/flamingoo/*.deb`
+   - `dists/stable/main/binary-amd64/Packages.gz`
+   - `dists/stable/main/binary-arm64/Packages.gz`
+   - `dists/stable/Release`, detached `Release.gpg`, and clearsigned `InRelease`
+5. Signs metadata using an offline-generated dedicated APT signing key stored in GitHub Actions Secrets (`APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`). Private signing keys are never committed to the repository.
+
+### 11.5 End-User Installation and Upgrade Flow
+
+One-time APT repository setup (Ubuntu 22.04/24.04 LTS and Debian 12):
+```bash
+sudo install -m 0755 -d /usr/share/keyrings
+curl -fsSL https://tushar-codespace.github.io/flamingoo/apt/flamingoo-archive-keyring.gpg \
+  | sudo tee /usr/share/keyrings/flamingoo-archive-keyring.gpg >/dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/flamingoo-archive-keyring.gpg] https://tushar-codespace.github.io/flamingoo/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/flamingoo.list >/dev/null
+```
+
+Install:
+```bash
+sudo apt update
+sudo apt install flamingoo
+```
+
+Remote worker host (CLI + agent only):
+```bash
+sudo apt update
+sudo apt install flamingoo-cli
+```
+
+Update and upgrade:
+```bash
+sudo apt update
+sudo apt upgrade
+```
+
+Uninstall (preserve data) vs. full purge:
+```bash
+sudo apt remove flamingoo flamingood flamingoo-cli
+sudo apt purge flamingoo flamingood flamingoo-cli
+```
