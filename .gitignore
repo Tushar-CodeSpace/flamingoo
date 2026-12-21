@@ -16,6 +16,7 @@ data/
 *.sqlite
 *.sqlite3
 *.lock
+!Cargo.lock
 logs/
 artifacts/
 workspaces/

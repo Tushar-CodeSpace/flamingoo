@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove)
+        systemctl stop flamingoo-agent.service >/dev/null 2>&1 || true
+        systemctl disable flamingoo-agent.service >/dev/null 2>&1 || true
+        ;;
+esac

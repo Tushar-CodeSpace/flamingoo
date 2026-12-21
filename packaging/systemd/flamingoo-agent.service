@@ -1,0 +1,19 @@
+[Unit]
+Description=flamingoo Worker Agent
+After=network-online.target flamingood.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=flamingoo-worker
+Group=flamingoo-worker
+EnvironmentFile=-/etc/flamingoo-worker/agent.env
+ExecStart=/usr/bin/flamingoo-cli --server http://127.0.0.1:8080 agent --token-file /etc/flamingoo-worker/agent.token --workspace-root /var/lib/flamingoo-worker
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+MemoryMax=2G
+CPUQuota=200%
+
+[Install]
+WantedBy=multi-user.target

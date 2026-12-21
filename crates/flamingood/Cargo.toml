@@ -1,0 +1,51 @@
+[package]
+name = "flamingood"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+embed-ui = []
+
+[dependencies]
+flamingoo-core.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+nix.workspace = true
+sqlx.workspace = true
+chrono.workspace = true
+zeroize.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+globset.workspace = true
+cron.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[package.metadata.deb]
+maintainer = "Tushar Kanti Acharyya <tushar.codespace@gmail.com>"
+depends = "libc6, ca-certificates, openssl, systemd"
+section = "devel"
+priority = "optional"
+assets = [
+    ["target/release/flamingood", "usr/bin/flamingood", "755"],
+    ["../../packaging/systemd/flamingood.service", "lib/systemd/system/flamingood.service", "644"],
+    ["../../config/flamingood.example.toml", "etc/flamingoo/flamingood.toml", "640"],
+]
+conf-files = ["/etc/flamingoo/flamingood.toml"]
+maintainer-scripts = "../../packaging/debian/"
