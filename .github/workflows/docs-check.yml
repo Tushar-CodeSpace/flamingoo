@@ -1,0 +1,101 @@
+name: Repository Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  docs-check:
+    name: docs-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run repository hygiene and docs checks
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sqlite3, sys
+
+          errors = []
+          root = pathlib.Path(".")
+
+          # 1. Forbid accidentally committed secret/key/database artifacts
+          forbidden_patterns = (".env", ".key", ".pem", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
+          for p in root.rglob("*"):
+              if ".git" in p.parts:
+                  continue
+              if p.is_file():
+                  name = p.name
+                  if name == ".env.example":
+                      continue
+                  if name == ".env" or name.startswith(".env.") or any(name.endswith(ext) for ext in forbidden_patterns):
+                      errors.append(f"Forbidden file tracked in repo: {p}")
+
+          # 2. Enforce zero emojis and zero placeholder markers in docs
+          emoji_re = re.compile(
+              "["
+              "\U0001F300-\U0001FAFF"
+              "\U00002600-\U000027BF"
+              "\U0001F1E6-\U0001F1FF"
+              "]+"
+          )
+          marker_re = re.compile(r"\b(TBD|TODO|FIXME|XXX)\b")
+
+          for md in sorted(root.rglob("*.md")):
+              if ".git" in md.parts:
+                  continue
+              text = md.read_text(encoding="utf-8")
+              for idx, line in enumerate(text.splitlines(), 1):
+                  if emoji_re.search(line):
+                      errors.append(f"Emoji detected in {md}:{idx}")
+                  # Allow AGENTS.md's own documented grep example for checking markers
+                  if md.name == "AGENTS.md" and ("grep -rnE" in line or "placeholder markers" in line):
+                      continue
+                  if marker_re.search(line):
+                      errors.append(f"Placeholder marker in {md}:{idx}: {line}")
+
+          # 3. Validate SQLite DDL block in ARCHITECTURE.md still executes cleanly
+          arch_path = root / "ARCHITECTURE.md"
+          if arch_path.is_file():
+              arch = arch_path.read_text(encoding="utf-8")
+              m = re.search(r"### 6\.2 Core DDL.*?```sql\n(.*?)```", arch, re.S)
+              if not m:
+                  errors.append("ARCHITECTURE.md SQLite Core DDL block not found")
+              else:
+                  conn = sqlite3.connect(":memory:")
+                  conn.execute("PRAGMA foreign_keys = ON;")
+                  conn.executescript(m.group(1))
+                  fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+                  if fk_errors:
+                      errors.append(f"SQLite foreign_key_check failed: {fk_errors}")
+
+          # 4. Enforce zero TypeScript files under ui/
+          ui_dir = root / "ui"
+          if ui_dir.is_dir():
+              for p in ui_dir.rglob("*"):
+                  if "node_modules" in p.parts:
+                      continue
+                  if p.suffix in (".ts", ".tsx") or p.name == "tsconfig.json":
+                      errors.append(f"TypeScript file prohibited under ui/: {p}")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}", file=sys.stderr)
+              sys.exit(1)
+
+          print("All repository hygiene and docs checks passed.")
+          PY

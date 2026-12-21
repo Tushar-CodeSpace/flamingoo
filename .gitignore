@@ -1,0 +1,41 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend (ui/)
+ui/node_modules/
+ui/dist/
+ui/.vite/
+npm-debug.log*
+
+# Local runtime state & databases
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.lock
+logs/
+artifacts/
+workspaces/
+
+# Secrets, keys, and local environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+master.key
+config/flamingood.toml
+config/*.local.toml
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~

@@ -1,0 +1,8 @@
+# Default owner for all repository files
+* @Tushar-CodeSpace
+
+# High-sensitivity security, schema, and CI/governance paths
+/.github/ @Tushar-CodeSpace
+/SECURITY.md @Tushar-CodeSpace
+/migrations/ @Tushar-CodeSpace
+/crates/flamingoo-core/src/security/ @Tushar-CodeSpace

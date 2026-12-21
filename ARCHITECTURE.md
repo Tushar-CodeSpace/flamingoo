@@ -1,0 +1,938 @@
+# flamingoo v1 Architecture Specification
+
+## 1. High-Level System Architecture
+
+`flamingoo` runs as a single controller process (`flamingood`) backed by SQLite (WAL mode) and local filesystem storage for logs, artifacts, and ephemeral workspaces. An embedded local runner runs inside `flamingood` by default; optional remote worker agents (`flamingoo-cli agent`) connect outbound via HTTP/HTTPS long-polling.
+
+```text
++------------------------------------------------------------------------------+
+|                              External Clients                                |
+|  Web Browser (React JS UI)     flamingoo-cli        Git Provider (Webhook)   |
++-------------+------------------------+------------------------+--------------+
+              | HTTP / SSE             | HTTP + Bearer          | POST + HMAC
+              v                        v                        v
++------------------------------------------------------------------------------+
+|                        flamingood (Controller Process)                       |
+|                                                                              |
+|  +------------------------------------------------------------------------+  |
+|  | Axum HTTP Server & Middleware                                          |  |
+|  | - Auth (Argon2id Session Cookie + CSRF / Bearer Token / Runner Token)  |  |
+|  | - Webhook HMAC Verifier (raw body, constant-time compare)              |  |
+|  | - REST API (/api/v1/*) + SSE Log/Event Streams + Static UI (ui/dist)   |  |
+|  +----------+--------------------------+------------------------+---------+  |
+|             |                          |                        |            |
+|             v                          v                        v            |
+|  +--------------------+    +----------------------+    +------------------+  |
+|  | Pipeline Service   |    | Cron Scheduler Loop  |    | Event Hub        |  |
+|  | - PipelineParser   |    | - UTC cron evaluator |    | - Broadcast bus  |  |
+|  | - DagPlanner       |    | - Idempotency keys   |    | - Per-job log    |  |
+|  | - SecretVault      |    |                      |    |   fanout (SSE)   |  |
+|  +---------+----------+    +----------+-----------+    +--------+---------+  |
+|            |                          |                         ^            |
+|            +------------+-------------+                         |            |
+|                         v                                       |            |
+|            +----------------------------------------+           |            |
+|            | Dispatcher & JobQueue                  |           |            |
+|            | - Global & concurrency-group limits    |           |            |
+|            | - Priority FIFO selection              |           |            |
+|            | - Label superset matcher               |           |            |
+|            | - Lease reaper & DAG unblocker         |           |            |
+|            +------+------------------------+--------+           |            |
+|                   |                        |                    |            |
+|                   v                        v                    |            |
+|    +---------------------------+  +------------------------+    |            |
+|    | Embedded Local Runner     |  | Remote Agent Endpoint  |    |            |
+|    | - LocalShell (pgid)       |  | - Long-poll /poll      |    |            |
+|    | - DockerContainer (bollard)| | - /heartbeat & /logs   +----+            |
+|    | - SecretRedactor (AC)     +--+ - /artifacts & /done   |                 |
+|    +-------------+-------------+  +------------------------+                 |
+|                  |                             ^                             |
+|                  |                             | Outbound HTTP/HTTPS         |
+|  +---------------v-----------------------------+--------------------------+  |
+|  | Storage Layer & Janitor                                                |  |
+|  | - SQLite WAL (sqlx: 1 writer conn, 4 reader conns, busy_timeout=5000)  |  |
+|  | - Filesystem: <data_dir>/{workspaces,artifacts,logs,flamingood.lock}   |  |
+|  | - Periodic retention pruner (workspaces, artifacts, logs)              |  |
+|  +------------------------------------------------------------------------+  |
++------------------------------------------------------------------------------+
+                                                 |
+                                    +------------+-------------+
+                                    | Remote Host              |
+                                    | flamingoo-cli agent      |
+                                    | - LocalShell / Docker    |
+                                    | - Labels: ["gpu","linux"]|
+                                    +--------------------------+
+```
+
+---
+
+## 2. Repository and Cargo Workspace Layout
+
+```text
+flamingoo/
+├── Cargo.toml                        # Workspace manifest and shared dependency versions
+├── Cargo.lock
+├── REQUIREMENTS.md
+├── ARCHITECTURE.md
+├── AGENTS.md
+├── config/
+│   └── flamingood.example.toml       # Sample controller configuration
+├── migrations/
+│   └── 0001_init.sql                 # Initial SQLite DDL (embedded via sqlx::migrate!)
+├── crates/
+│   ├── flamingoo-core/
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── error.rs              # Typed CoreError enum (thiserror)
+│   │       ├── ids.rs                # Newtype UUIDv7 wrappers (PipelineId, RunId, ...)
+│   │       ├── pipeline/
+│   │       │   ├── mod.rs
+│   │       │   ├── schema.rs         # PipelineSpec, JobSpec, StepSpec, ArtifactSpec
+│   │       │   ├── parser.rs         # PipelineParser trait + SerdeYamlParser
+│   │       │   ├── expr.rs           # Safe deterministic expression evaluator
+│   │       │   └── dag.rs            # DagPlanner trait + KahnDagPlanner
+│   │       ├── state.rs              # Run/Job/Step/Runner state enums & transition guards
+│   │       ├── queue.rs              # JobQueue trait + SqliteJobQueue
+│   │       ├── storage/
+│   │       │   ├── mod.rs
+│   │       │   ├── db.rs             # Dual SQLite pool setup, WAL pragmas, migrations
+│   │       │   ├── repo_pipelines.rs # Pipeline & trigger CRUD
+│   │       │   ├── repo_runs.rs      # Run, job_run, step_run persistence
+│   │       │   ├── repo_runners.rs   # Runner registry, heartbeats, leases
+│   │       │   ├── repo_artifacts.rs # Artifact metadata queries
+│   │       │   ├── repo_secrets.rs   # Encrypted secret blob storage
+│   │       │   └── repo_audit.rs     # Immutable audit log appends
+│   │       ├── security/
+│   │       │   ├── mod.rs
+│   │       │   ├── crypto.rs         # XChaCha20-Poly1305 vault + key loader
+│   │       │   ├── hmac.rs           # Constant-time webhook signature verification
+│   │       │   ├── password.rs       # Argon2id hashing/verification (spawn_blocking)
+│   │       │   └── redactor.rs       # Streaming Aho-Corasick secret redactor
+│   │       ├── workspace/
+│   │       │   ├── mod.rs
+│   │       │   ├── manager.rs        # Ephemeral workspace creation, path guards, cleanup
+│   │       │   ├── artifacts.rs      # tar.gz upload/extract with traversal protection
+│   │       │   └── logs.rs           # Append-only NDJSON log writer & seq reader
+│   │       └── runner/
+│   │           ├── mod.rs            # Runner trait, RunnerContext, JobExecutionReport
+│   │           ├── shell.rs          # LocalShellRunner (process_group, SIGTERM/SIGKILL)
+│   │           └── docker.rs         # DockerContainerRunner (bollard over Unix socket)
+│   ├── flamingood/
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── main.rs               # CLI args, flock, tracing init, graceful shutdown
+│   │       ├── config.rs             # TOML + env config loader with validation
+│   │       ├── recovery.rs           # Startup reconciliation engine
+│   │       ├── scheduler.rs          # UTC cron scheduler loop
+│   │       ├── dispatcher.rs         # Queue dispatch, concurrency groups, lease reaper
+│   │       ├── janitor.rs            # Periodic workspace/artifact/log disk pruning
+│   │       ├── embedded_runner.rs    # In-process runner loop sharing Runner trait
+│   │       ├── events.rs             # Tokio broadcast hub for SSE logs & run updates
+│   │       ├── auth.rs               # Session cookies, CSRF check, bearer/runner auth
+│   │       ├── static_assets.rs      # Serve ui/dist or rust-embed (feature = "embed-ui")
+│   │       └── api/
+│   │           ├── mod.rs            # Axum Router composition & error mapping
+│   │           ├── auth.rs           # /login, /logout, /me
+│   │           ├── pipelines.rs      # CRUD, validate, toggle, manual trigger
+│   │           ├── webhooks.rs       # HMAC-verified webhook ingress
+│   │           ├── runs.rs           # List, inspect, cancel, rerun, DAG status
+│   │           ├── logs.rs           # SSE stream + paginated JSON log fetch
+│   │           ├── artifacts.rs      # List, inspect, download, agent upload
+│   │           ├── runners.rs        # Register, list, drain, poll, heartbeat, complete
+│   │           ├── secrets.rs        # Metadata list, upsert, delete
+│   │           └── system.rs         # /healthz, /readyz, /metrics, /audit-events
+│   └── flamingoo-cli/
+│       ├── Cargo.toml
+│       └── src/
+│           ├── main.rs               # clap entrypoint
+│           ├── client.rs             # reqwest API client with bearer token
+│           ├── commands/
+│           │   ├── mod.rs
+│           │   ├── pipeline.rs       # validate, dag, push
+│           │   ├── run.rs            # trigger, list, status, cancel, logs --follow
+│           │   ├── secret.rs         # set (stdin), list, rm
+│           │   └── runner.rs         # list, drain, undrain
+│           └── agent.rs              # Outbound polling worker daemon using flamingoo-core
+└── ui/
+    ├── package.json                  # React 18, Vite, @xyflow/react, lucide-react
+    ├── vite.config.js                # Proxies /api to http://127.0.0.1:8080 in dev
+    ├── index.html
+    └── src/
+        ├── main.jsx
+        ├── App.jsx
+        ├── api/
+        │   └── client.js             # fetch wrapper, CSRF header, SSE helper
+        ├── styles/
+        │   ├── tokens.css            # Color, spacing, typography variables
+        │   └── app.css
+        ├── components/
+        │   ├── Layout.jsx            # Sidebar + top health/queue indicator bar
+        │   ├── StatusBadge.jsx
+        │   ├── DagCanvas.jsx         # @xyflow/react custom job nodes & edges
+        │   ├── LogViewer.jsx         # Virtualized-feel streaming log pane w/ step filter
+        │   └── ConfirmDialog.jsx
+        └── pages/
+            ├── LoginPage.jsx
+            ├── PipelinesPage.jsx
+            ├── RunsPage.jsx
+            ├── RunDetailPage.jsx     # Split DAG canvas + live step log drawer
+            ├── ArtifactsPage.jsx
+            ├── RunnersPage.jsx
+            └── SecretsPage.jsx
+```
+
+Dependency direction (enforced strictly):
+- `flamingoo-core` has zero dependency on `axum`, `clap`, `reqwest`, or `tower-http`.
+- `flamingood` depends on `flamingoo-core`.
+- `flamingoo-cli` depends on `flamingoo-core` (for local YAML/DAG validation and `agent` runners) and `reqwest`.
+- `ui/` communicates strictly with `flamingood` over `/api/v1/*`.
+
+### 2.1 Crate Selection Rationale
+
+| Concern | Crate / Package | Notes |
+|---|---|---|
+| Async runtime | `tokio` | Multi-thread runtime for `flamingood` and `flamingoo-cli agent`. |
+| HTTP / SSE | `axum`, `tower`, `tower-http` | Native SSE (`axum::response::Sse`), clean extractor typing. |
+| SQLite | `sqlx` (`sqlite`, `runtime-tokio`, `migrate`) | Embedded compile-time/runtime migrations; dual-pool WAL setup. |
+| YAML / JSON | `serde`, `serde_yaml_ng`, `serde_json` | Strict schema parsing via `deny_unknown_fields`. |
+| Docker | `bollard` | Native async Docker Engine API over Unix socket; zero shell escaping risk. |
+| Crypto | `chacha20poly1305`, `argon2`, `hmac`, `sha2`, `subtle`, `rand` | Standard audited RustCrypto crates. |
+| Log Redaction | `aho-corasick` | Linear-time multi-secret scanning with sliding overlap buffer. |
+| Cron | `cron` + `chrono` | UTC-only cron schedule evaluation. |
+| File Locking / Proc | `fs2` (or `nix` `flock`), `nix` (`signal`, `unistd`) | Process groups, `SIGTERM`/`SIGKILL`, PID start-time verification. |
+| Archive / Globs | `tar`, `flate2`, `globset`, `walkdir` | Safe archive creation and traversal-checked extraction. |
+| IDs | `uuid` (`v7`, `serde`) | Time-ordered UUIDv7 keys for index locality in SQLite B-trees. |
+| Observability | `tracing`, `tracing-subscriber` | Structured JSON or pretty logs with correlation fields (`run_id`, `job_run_id`). |
+| Static UI | `rust-embed` (optional feature `embed-ui`) | Single-binary deployment when enabled; disk serve from `ui/dist` in dev. |
+| Frontend | `react`, `react-dom`, `vite`, `@xyflow/react`, `lucide-react` | Plain JavaScript (`.js`/`.jsx`), no TypeScript. |
+
+---
+
+## 3. Core Rust Traits and Domain Contracts
+
+All traits live in `flamingoo-core` and use `async_trait` (or native async fn in trait where object safety is not required; `async_trait` is used for `dyn Runner` and `dyn JobQueue` object safety).
+
+### 3.1 `PipelineParser`
+
+```rust
+use std::collections::BTreeMap;
+use crate::error::CoreError;
+use crate::pipeline::schema::PipelineSpec;
+
+#[derive(Debug, Clone)]
+pub struct ParsedPipeline {
+    pub spec: PipelineSpec,
+    pub canonical_json: String,
+    pub content_hash: String, // lowercase hex SHA-256 of canonical_json
+    pub warnings: Vec<String>,
+}
+
+pub trait PipelineParser: Send + Sync {
+    /// Parses and validates raw YAML bytes (rejects > 256 KiB, unknown keys,
+    /// invalid IDs, duplicate step IDs, and invalid cron expressions).
+    fn parse(&self, yaml_src: &str) -> Result<ParsedPipeline, CoreError>;
+}
+
+/// Validates a safe expression string (`if:` clauses) against an immutable context.
+#[derive(Debug, Clone)]
+pub struct ExprContext {
+    pub status: ExprStatus, // Success, Failure, Cancelled
+    pub env: BTreeMap<String, String>,
+    pub inputs: BTreeMap<String, String>,
+    pub trigger_type: String,
+    pub trigger_ref_name: String,
+}
+```
+
+### 3.2 `DagPlanner`
+
+```rust
+use std::collections::BTreeMap;
+use crate::error::CoreError;
+use crate::pipeline::schema::PipelineSpec;
+
+#[derive(Debug, Clone)]
+pub struct DagPlan {
+    /// Deterministic topological order (lexicographical tie-break for stability).
+    pub topo_order: Vec<String>,
+    /// Execution waves (jobs in the same wave have no mutual dependency).
+    pub layers: Vec<Vec<String>>,
+    /// Direct upstream dependencies per job ID.
+    pub dependencies: BTreeMap<String, Vec<String>>,
+    /// Direct downstream dependents per job ID.
+    pub dependents: BTreeMap<String, Vec<String>>,
+    /// Root jobs (empty `needs`) eligible to queue immediately.
+    pub roots: Vec<String>,
+}
+
+pub trait DagPlanner: Send + Sync {
+    /// Validates references, rejects self-loops and cycles via Kahn's algorithm,
+    /// enforces v1 limits (<= 128 jobs, <= 512 edges), and builds `DagPlan`.
+    fn plan(&self, spec: &PipelineSpec) -> Result<DagPlan, CoreError>;
+
+    /// Given terminal/active states of all jobs in a run, returns:
+    /// - job IDs newly eligible to transition `blocked -> queued`
+    /// - job IDs to transition `blocked -> skipped`
+    fn evaluate_transitions(
+        &self,
+        plan: &DagPlan,
+        spec: &PipelineSpec,
+        states: &BTreeMap<String, JobRunState>,
+    ) -> DagTransitions;
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct DagTransitions {
+    pub to_queue: Vec<String>,
+    pub to_skip: Vec<String>,
+}
+```
+
+### 3.3 `JobQueue`
+
+```rust
+use chrono::{DateTime, Utc};
+use crate::error::CoreError;
+use crate::ids::{JobRunId, RunId, RunnerId};
+
+#[derive(Debug, Clone)]
+pub struct LeasedJob {
+    pub job_run_id: JobRunId,
+    pub run_id: RunId,
+    pub pipeline_id: PipelineId,
+    pub job_key: String,
+    pub lease_token: String,
+    pub lease_expires_at: DateTime<Utc>,
+    pub spec: JobSpec,
+    pub run_env: BTreeMap<String, String>,
+    pub inputs: BTreeMap<String, String>,
+    pub trigger_type: String,
+    pub ref_name: String,
+    pub required_labels: Vec<String>,
+}
+
+#[async_trait::async_trait]
+pub trait JobQueue: Send + Sync {
+    /// Atomically selects and leases up to `limit` queued jobs matching
+    /// `runner_labels` (superset) while respecting global concurrency caps
+    /// and runner available slots. Ordered by `priority DESC, queued_at ASC, id ASC`.
+    async fn lease_next(
+        &self,
+        runner_id: RunnerId,
+        runner_labels: &[String],
+        available_slots: u32,
+        global_active_cap: u32,
+        lease_ttl_secs: u64,
+    ) -> Result<Vec<LeasedJob>, CoreError>;
+
+    /// Extends active leases held by `runner_id` and returns any job IDs
+    /// whose desired state is now `cancelling`.
+    async fn renew_leases(
+        &self,
+        runner_id: RunnerId,
+        active_job_ids: &[JobRunId],
+        lease_ttl_secs: u64,
+    ) -> Result<Vec<JobRunId>, CoreError>;
+
+    /// Reclaims expired leases on remote/stale runners and transitions them to failed.
+    async fn reclaim_expired_leases(&self, now: DateTime<Utc>) -> Result<Vec<JobRunId>, CoreError>;
+
+    /// Marks a job `cancelling` (if running/assigned) or `cancelled` (if queued/blocked).
+    async fn request_cancel(&self, job_run_id: JobRunId, reason: &str) -> Result<JobRunState, CoreError>;
+}
+```
+
+### 3.4 `Runner` (`LocalShell`, `DockerContainer`)
+
+```rust
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerKind {
+    LocalShell,
+    DockerContainer,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogEvent {
+    pub seq: u64,
+    pub timestamp_ms: i64,
+    pub stream: LogStream, // Stdout | Stderr | System
+    pub step_id: Option<String>,
+    pub text: String,      // Always redacted before leaving the runner
+}
+
+#[derive(Debug, Clone)]
+pub struct RunnerContext {
+    pub instance_id: String,
+    pub leased_job: LeasedJob,
+    pub workspace_dir: PathBuf,
+    pub artifact_download_dir: PathBuf,
+    pub decrypted_secrets: BTreeMap<String, String>, // Never logged or persisted
+    pub log_tx: mpsc::Sender<LogEvent>,
+    pub cancel: CancellationToken,
+    pub grace_period_secs: u64,
+    /// Callback invoked immediately after child process/container creation so
+    /// the controller can persist PID/PGID/start_ticks or container_id for crash recovery.
+    pub handle_reporter: mpsc::Sender<RuntimeHandle>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RuntimeHandle {
+    Process { pid: i32, pgid: i32, start_ticks: u64 },
+    Container { container_id: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct StepOutcome {
+    pub step_id: String,
+    pub state: StepRunState,
+    pub exit_code: Option<i32>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: DateTime<Utc>,
+    pub log_start_seq: u64,
+    pub log_end_seq: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct JobExecutionReport {
+    pub final_state: JobRunState, // Succeeded | Failed | Cancelled | TimedOut
+    pub exit_code: Option<i32>,
+    pub failure_reason: Option<String>,
+    pub steps: Vec<StepOutcome>,
+}
+
+#[async_trait::async_trait]
+pub trait Runner: Send + Sync {
+    fn kind(&self) -> RunnerKind;
+    fn capabilities(&self) -> &[String];
+    async fn execute(&self, ctx: RunnerContext) -> Result<JobExecutionReport, CoreError>;
+    /// Force-terminates an execution handle during crash reconciliation or urgent abort.
+    async fn force_cleanup(&self, handle: &RuntimeHandle, grace_secs: u64) -> Result<(), CoreError>;
+}
+```
+
+Future executors (such as `SshExecutor`) implement this same `Runner` trait without changing `JobQueue`, `DagPlanner`, or `Dispatcher`.
+
+---
+
+## 4. State Machines and Lifecycles
+
+All state transitions are validated in `flamingoo_core::state` inside SQLite write transactions using `WHERE state = <expected_from>` guards so concurrent workers or cancellation requests cannot corrupt terminal states.
+
+### 4.1 `RunState`
+
+```text
+  pending --> queued --> running --> succeeded
+                |           |
+                |           +------> failed
+                |           +------> timed_out
+                |           +------> cancelling --> cancelled
+                |                        |
+                +------------------------+--> cancelled
+```
+
+Terminal states (immutable): `succeeded`, `failed`, `cancelled`, `timed_out`.
+
+Rules:
+- A run transitions `pending -> queued` immediately if concurrency group allows, otherwise remains `queued` with `wait_reason = "concurrency_group"`.
+- A run transitions `queued -> running` when its first job is assigned to a runner.
+- When all `job_runs` reach terminal states:
+  - If run was `cancelling`, final state is `cancelled`.
+  - Else if any job is `timed_out` (and not ignored), final state is `timed_out`.
+  - Else if any job is `failed`, final state is `failed`.
+  - Else if any job is `cancelled`, final state is `cancelled`.
+  - Else final state is `succeeded`.
+
+### 4.2 `JobRunState`
+
+```text
+  blocked --> queued --> assigned --> running --> succeeded
+     |          |           |            |
+     |          |           |            +------> failed
+     |          |           |            +------> timed_out
+     |          |           +------------+------> cancelling --> cancelled
+     |          +---------------------------------------------> cancelled
+     +--------------------------------------------------------> skipped
+     +--------------------------------------------------------> cancelled
+```
+
+Terminal states (immutable): `succeeded`, `failed`, `cancelled`, `skipped`, `timed_out`.
+
+Note on `assigned`: distinguishes a leased job currently downloading artifacts or pulling a Docker image from `running` (step 1 started).
+
+### 4.3 `StepRunState`
+
+```text
+  pending --> running --> succeeded
+     |           +------> failed
+     |           +------> timed_out
+     |           +------> cancelled
+     +------------------> skipped
+     +------------------> cancelled
+```
+
+### 4.4 `RunnerStatus`
+
+- `online`: Heartbeat fresh (< 30s), `active_jobs < max_concurrency`, accepting leases.
+- `busy`: Heartbeat fresh (< 30s), `active_jobs >= max_concurrency`.
+- `draining`: Operator requested drain; finishes active jobs, refuses new leases.
+- `offline`: Missed heartbeats (>= 30s). Auto-recovers to `online` (or `draining`) on next valid heartbeat.
+- `disabled`: Administratively blocked; cannot poll leases or execute jobs until re-enabled.
+
+---
+
+## 5. Startup Reconciliation (Crash / Restart Recovery)
+
+Before `flamingood` binds its HTTP listener or starts the cron scheduler, `recovery::reconcile()` executes deterministically:
+
+1. **Exclusive Process Lock:** Acquire non-blocking exclusive `flock` on `<data_dir>/flamingood.lock`. Exit with status 1 if another `flamingood` owns the directory.
+2. **Database Integrity:** Open dual SQLite pools (`writer = 1`, `reader = 4`), apply WAL pragmas, run `sqlx::migrate!`, execute `PRAGMA foreign_key_check` (abort startup if non-empty).
+3. **Inspect In-Flight Records:** Query all `runs` in `('running', 'cancelling')` and all `job_runs` in `('assigned', 'running', 'cancelling')` joined with their assigned `runners.is_embedded`.
+4. **Embedded Local Runner Recovery:**
+   - If `runtime_pid` and `runtime_pgid` are recorded, read `/proc/<pid>/stat` field 22 (`starttime`). Only signal `-pgid` if the process still exists AND `starttime == runtime_start_ticks` (defeats Linux PID reuse).
+   - Send `SIGTERM` to `-pgid`, wait up to `grace_period_secs` (5s), then `SIGKILL` to `-pgid`.
+   - If `runtime_container_id` is recorded (or any Docker container carries label `flamingoo.instance_id == config.instance_id`), issue Docker stop + force remove.
+   - Transition the job to `cancelled` (if previously `cancelling`) or `failed` (`failure_reason = "controller_restarted"`). Mark any `running` `step_runs` as `failed`/`cancelled` with `finished_at = now`.
+5. **Remote Runner Recovery:**
+   - Jobs assigned to non-embedded runners whose `lease_expires_at > now` are left intact so the remote agent can finish and report back.
+   - Jobs whose `lease_expires_at <= now` transition to `failed` (`failure_reason = "runner_lease_expired"`), and the runner transitions to `offline`.
+6. **Queued Lease Hygiene:** Clear any stale `runner_id`, `lease_token`, `lease_expires_at` on jobs still in `state = 'queued'`.
+7. **Recompute Parent Runs:** Run `DagPlanner::evaluate_transitions` for every non-terminal run; unblock eligible jobs, propagate `skipped` to downstream jobs of failed/cancelled roots, and finalize runs where all jobs are terminal.
+8. **Audit & Workspace Cleanup:** Record a `system.startup_recovery` event in `audit_events` summarizing recovered/failed/cancelled counts. Enqueue one asynchronous janitor sweep for abandoned workspaces.
+
+---
+
+## 6. SQLite Schema (`migrations/0001_init.sql`)
+
+### 6.1 Connection Pragmas (Applied on Every Connection)
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;       -- Safe with WAL on OS crashes; avoids fsync per tx
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;        -- Wait up to 5s on transient lock contention
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -16000;        -- ~16 MiB page cache per connection
+PRAGMA wal_autocheckpoint = 1000;  -- Checkpoint every ~4 MiB of WAL pages
+```
+
+Pool configuration:
+- `writer_pool`: `max_connections = 1`, `min_connections = 1` (serializes writes in-process to prevent `SQLITE_BUSY` storms).
+- `reader_pool`: `max_connections = 4`, `read_only = false` (SQLite allows concurrent readers alongside one WAL writer).
+
+### 6.2 Core DDL
+
+All timestamps are ISO-8601 UTC text (`strftime('%Y-%m-%dT%H:%M:%fZ','now')`). All primary keys are UUIDv7 text strings unless noted.
+
+```sql
+-- 1. pipelines: Versioned workflow definitions
+CREATE TABLE pipelines (
+    id                 TEXT PRIMARY KEY,
+    slug               TEXT NOT NULL UNIQUE,
+    name               TEXT NOT NULL,
+    description        TEXT,
+    enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    current_version    INTEGER NOT NULL DEFAULT 1,
+    yaml_source        TEXT NOT NULL,
+    definition_json    TEXT NOT NULL,         -- Canonical PipelineSpec JSON snapshot
+    content_hash       TEXT NOT NULL,         -- SHA-256 hex of definition_json
+    next_run_number    INTEGER NOT NULL DEFAULT 1,
+    concurrency_group  TEXT,
+    cancel_in_progress INTEGER NOT NULL DEFAULT 0 CHECK (cancel_in_progress IN (0, 1)),
+    max_parallel       INTEGER NOT NULL DEFAULT 1 CHECK (max_parallel >= 1),
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+
+CREATE INDEX idx_pipelines_enabled ON pipelines(enabled);
+
+-- 2. triggers: Cron, manual, and webhook trigger configs per pipeline
+CREATE TABLE triggers (
+    id                 TEXT PRIMARY KEY,
+    pipeline_id        TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    kind               TEXT NOT NULL CHECK (kind IN ('manual', 'cron', 'webhook')),
+    enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    cron_expr          TEXT,                  -- UTC cron expression (when kind='cron')
+    ref_name           TEXT,                  -- Default ref for cron/manual
+    webhook_events_json TEXT,                 -- JSON array e.g. ["push","pull_request"]
+    branch_globs_json  TEXT,                  -- JSON array e.g. ["refs/heads/main"]
+    secret_id          TEXT REFERENCES secrets(id) ON DELETE SET NULL,
+    next_run_at        TEXT,                  -- Next scheduled UTC tick (kind='cron')
+    last_fired_at      TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+
+CREATE INDEX idx_triggers_pipeline ON triggers(pipeline_id);
+CREATE INDEX idx_triggers_cron_due ON triggers(kind, enabled, next_run_at)
+    WHERE kind = 'cron' AND enabled = 1;
+
+-- 3. runners: Registered local and remote worker agents
+CREATE TABLE runners (
+    id                 TEXT PRIMARY KEY,
+    name               TEXT NOT NULL UNIQUE,
+    is_embedded        INTEGER NOT NULL DEFAULT 0 CHECK (is_embedded IN (0, 1)),
+    executor_kinds_json TEXT NOT NULL,        -- JSON array: ["shell"], ["shell","docker"]
+    labels_json        TEXT NOT NULL,         -- JSON array: ["self-hosted","linux","shell"]
+    status             TEXT NOT NULL CHECK (status IN ('online','busy','draining','offline','disabled')),
+    max_concurrency    INTEGER NOT NULL DEFAULT 2 CHECK (max_concurrency >= 1),
+    active_jobs        INTEGER NOT NULL DEFAULT 0 CHECK (active_jobs >= 0),
+    token_hash         TEXT,                  -- SHA-256 hex of bearer token (NULL for embedded)
+    host_info_json     TEXT,                  -- OS, arch, cpu_count, mem_bytes, docker_version
+    version            TEXT NOT NULL,
+    last_heartbeat_at  TEXT,
+    registered_at      TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+
+CREATE INDEX idx_runners_status ON runners(status);
+
+-- 4. runs: Individual pipeline executions (immutable definition snapshot)
+CREATE TABLE runs (
+    id                 TEXT PRIMARY KEY,
+    pipeline_id        TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    pipeline_version   INTEGER NOT NULL,
+    run_number         INTEGER NOT NULL,
+    definition_json    TEXT NOT NULL,         -- Snapshot of PipelineSpec at trigger time
+    dag_plan_json      TEXT NOT NULL,         -- Snapshot of DagPlan at trigger time
+    trigger_id         TEXT REFERENCES triggers(id) ON DELETE SET NULL,
+    trigger_type       TEXT NOT NULL CHECK (trigger_type IN ('manual', 'cron', 'webhook')),
+    idempotency_key    TEXT UNIQUE,           -- Delivery ID / cron tick key for dedupe
+    ref_name           TEXT NOT NULL DEFAULT '',
+    inputs_json        TEXT NOT NULL DEFAULT '{}',
+    concurrency_key    TEXT,                  -- Rendered concurrency group key
+    priority           INTEGER NOT NULL DEFAULT 50 CHECK (priority BETWEEN 0 AND 100),
+    state              TEXT NOT NULL CHECK (state IN (
+                           'pending','queued','running','cancelling',
+                           'succeeded','failed','cancelled','timed_out'
+                       )),
+    wait_reason        TEXT,                  -- e.g. 'concurrency_group'
+    triggered_by       TEXT NOT NULL,         -- Actor username, 'cron', or 'webhook:<id>'
+    cancel_reason      TEXT,
+    queued_at          TEXT NOT NULL,
+    started_at         TEXT,
+    finished_at        TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    UNIQUE(pipeline_id, run_number)
+);
+
+CREATE INDEX idx_runs_pipeline_created ON runs(pipeline_id, created_at DESC);
+CREATE INDEX idx_runs_state ON runs(state, priority DESC, queued_at ASC);
+CREATE INDEX idx_runs_concurrency ON runs(concurrency_key, state)
+    WHERE concurrency_key IS NOT NULL;
+
+-- 5. job_runs: Per-job execution state within a run (also the persistent queue)
+CREATE TABLE job_runs (
+    id                  TEXT PRIMARY KEY,
+    run_id              TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    pipeline_id         TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    job_key             TEXT NOT NULL,
+    display_name        TEXT NOT NULL,
+    executor_kind       TEXT NOT NULL CHECK (executor_kind IN ('shell', 'docker')),
+    required_labels_json TEXT NOT NULL,       -- JSON array from runs_on
+    needs_json          TEXT NOT NULL,        -- JSON array of upstream job_key strings
+    priority            INTEGER NOT NULL DEFAULT 50 CHECK (priority BETWEEN 0 AND 100),
+    state               TEXT NOT NULL CHECK (state IN (
+                            'blocked','queued','assigned','running','cancelling',
+                            'succeeded','failed','cancelled','skipped','timed_out'
+                        )),
+    runner_id           TEXT REFERENCES runners(id) ON DELETE SET NULL,
+    lease_token         TEXT,
+    lease_expires_at    TEXT,
+    runtime_pid         INTEGER,              -- LocalShell PID for crash recovery
+    runtime_pgid        INTEGER,              -- LocalShell PGID for process-group kill
+    runtime_start_ticks INTEGER,              -- /proc/<pid>/stat starttime (defeats PID reuse)
+    runtime_container_id TEXT,                -- Docker container ID
+    workspace_path      TEXT,
+    log_file_path       TEXT,                 -- Relative to <data_dir>/logs
+    log_last_seq        INTEGER NOT NULL DEFAULT 0,
+    exit_code           INTEGER,
+    failure_reason      TEXT,
+    attempt             INTEGER NOT NULL DEFAULT 1,
+    queued_at           TEXT,
+    started_at          TEXT,
+    finished_at         TEXT,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL,
+    UNIQUE(run_id, job_key, attempt)
+);
+
+CREATE INDEX idx_job_runs_queue ON job_runs(state, priority DESC, queued_at ASC, id ASC)
+    WHERE state = 'queued';
+CREATE INDEX idx_job_runs_run ON job_runs(run_id);
+CREATE INDEX idx_job_runs_runner_active ON job_runs(runner_id, state)
+    WHERE state IN ('assigned', 'running', 'cancelling');
+CREATE INDEX idx_job_runs_lease_exp ON job_runs(lease_expires_at)
+    WHERE state IN ('assigned', 'running', 'cancelling') AND lease_expires_at IS NOT NULL;
+
+-- 6. step_runs: Normalized step execution timeline for UI & log jumping
+CREATE TABLE step_runs (
+    id                 TEXT PRIMARY KEY,
+    job_run_id         TEXT NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,
+    step_index         INTEGER NOT NULL,
+    step_id            TEXT NOT NULL,
+    name               TEXT NOT NULL,
+    state              TEXT NOT NULL CHECK (state IN (
+                           'pending','running','succeeded','failed',
+                           'cancelled','skipped','timed_out'
+                       )),
+    exit_code          INTEGER,
+    log_start_seq      INTEGER,
+    log_end_seq        INTEGER,
+    started_at         TEXT,
+    finished_at        TEXT,
+    UNIQUE(job_run_id, step_index)
+);
+
+CREATE INDEX idx_step_runs_job ON step_runs(job_run_id, step_index);
+
+-- 7. artifacts: Stored tar.gz build outputs linked to jobs and runs
+CREATE TABLE artifacts (
+    id                 TEXT PRIMARY KEY,
+    run_id             TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    job_run_id         TEXT NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL,
+    storage_rel_path   TEXT NOT NULL UNIQUE,  -- Relative to <data_dir>/artifacts
+    sha256             TEXT NOT NULL,
+    size_bytes         INTEGER NOT NULL CHECK (size_bytes >= 0),
+    file_count         INTEGER NOT NULL CHECK (file_count >= 0),
+    content_type       TEXT NOT NULL DEFAULT 'application/gzip',
+    expires_at         TEXT NOT NULL,
+    deleted_at         TEXT,                  -- Soft-marked when pruned
+    created_at         TEXT NOT NULL
+);
+
+CREATE INDEX idx_artifacts_run ON artifacts(run_id, name);
+CREATE INDEX idx_artifacts_expires ON artifacts(expires_at)
+    WHERE deleted_at IS NULL;
+
+-- 8. secrets: Encrypted-at-rest values (global or pipeline-scoped)
+CREATE TABLE secrets (
+    id                 TEXT PRIMARY KEY,
+    scope              TEXT NOT NULL CHECK (scope IN ('global', 'pipeline')),
+    pipeline_id        TEXT REFERENCES pipelines(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL,
+    ciphertext         BLOB NOT NULL,         -- XChaCha20-Poly1305 ciphertext + 16B tag
+    nonce              BLOB NOT NULL,         -- 24-byte random nonce
+    key_version        INTEGER NOT NULL DEFAULT 1,
+    description        TEXT,
+    created_by         TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    CHECK (
+        (scope = 'global' AND pipeline_id IS NULL) OR
+        (scope = 'pipeline' AND pipeline_id IS NOT NULL)
+    )
+);
+
+CREATE UNIQUE INDEX idx_secrets_global_name ON secrets(name)
+    WHERE scope = 'global';
+CREATE UNIQUE INDEX idx_secrets_pipeline_name ON secrets(pipeline_id, name)
+    WHERE scope = 'pipeline';
+
+-- 9. audit_events: Immutable append-only audit trail
+CREATE TABLE audit_events (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type         TEXT NOT NULL,         -- e.g. 'pipeline.created','secret.updated'
+    actor              TEXT NOT NULL,         -- Username, token label, 'system', 'cron'
+    actor_ip           TEXT,
+    resource_type      TEXT,                  -- 'pipeline','run','runner','secret','webhook'
+    resource_id        TEXT,
+    outcome            TEXT NOT NULL CHECK (outcome IN ('allowed', 'denied', 'succeeded', 'failed')),
+    detail_json        TEXT NOT NULL DEFAULT '{}', -- Never contains plaintext secrets
+    created_at         TEXT NOT NULL
+);
+
+CREATE INDEX idx_audit_created ON audit_events(created_at DESC);
+CREATE INDEX idx_audit_resource ON audit_events(resource_type, resource_id, created_at DESC);
+```
+
+Note on `sessions`: Admin UI login sessions use stateless HMAC-SHA256-signed HTTP-only cookies containing `user_id`, `issued_at`, `expires_at`, and `session_nonce` (derived from the master key via HKDF subkey `flamingoo-session-v1`), avoiding extra DB writes per request. Logging out bumps a per-operator `session_epoch` stored in a tiny `settings` table or revokes cookies immediately. If persistent multi-user login is added in v2, a `sessions` table can be introduced cleanly via migration `0002_sessions.sql`.
+
+---
+
+## 7. REST and SSE API Contract
+
+Base path: `/api/v1`. All request and response bodies are `application/json` unless noted.
+
+### 7.1 Authentication Rules
+
+- **UI Session**: `HttpOnly; SameSite=Strict; Secure` (when TLS enabled) cookie `flamingoo_session` + mandatory header `X-Flamingoo-CSRF: 1` on `POST`/`PUT`/`PATCH`/`DELETE`.
+- **CLI / API Token**: `Authorization: Bearer flg_<token>`.
+- **Runner Agent Token**: `Authorization: Bearer flr_<runner_token>` (restricted strictly to runner poll/heartbeat/log/artifact/complete routes).
+- **Webhook Ingress**: Unauthenticated by session/bearer; protected strictly by HMAC-SHA256 signature verification.
+- **Health Probes**: `GET /api/v1/healthz` and `GET /api/v1/readyz` require no auth and return minimal non-sensitive status.
+
+### 7.2 Standard Error Envelope
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Cycle detected in job DAG: build -> test -> build",
+    "details": {
+      "field": "jobs.test.needs",
+      "cycle": ["build", "test", "build"]
+    }
+  }
+}
+```
+
+### 7.3 Endpoint Matrix
+
+| Method & Path | Auth | Request Summary | Response Summary |
+|---|---|---|---|
+| `GET /healthz` | None | - | `200 { "status": "ok", "version": "..." }` |
+| `GET /readyz` | None | - | `200` if DB writable & recovery done, else `503` |
+| `POST /auth/login` | None | `{ username, password }` | `200` sets cookie + `{ username, csrf_required: true }` |
+| `POST /auth/logout` | Session | - | `204` clears cookie |
+| `GET /auth/me` | Session/Bearer | - | `200 { username, auth_mode }` |
+| `POST /pipelines/validate` | User | `{ yaml_source }` | `200 { valid, content_hash, dag_plan, warnings }` or `400` |
+| `GET /pipelines` | User | `?enabled=true` | `200 { items: [PipelineSummary] }` |
+| `POST /pipelines` | User | `{ slug, yaml_source, enabled }` | `201 PipelineDetail` |
+| `GET /pipelines/{id_or_slug}` | User | - | `200 PipelineDetail` |
+| `PUT /pipelines/{id_or_slug}` | User | `{ yaml_source, enabled? }` | `200 PipelineDetail` (increments `current_version`) |
+| `PATCH /pipelines/{id_or_slug}` | User | `{ enabled }` | `200 PipelineDetail` |
+| `DELETE /pipelines/{id_or_slug}` | User | - | `204` (fails `409` if active runs exist unless `?force=true`) |
+| `POST /pipelines/{id_or_slug}/runs` | User | `{ ref_name?, inputs?, priority? }` | `201 RunDetail` |
+| `POST /webhooks/{id_or_slug}` | HMAC | Raw provider JSON + `X-Hub-Signature-256` / `X-Flamingoo-Signature-256` + delivery header | `202 { run_id, deduplicated: false }` or `200 { run_id, deduplicated: true }` or `200 { ignored: true, reason }` |
+| `GET /runs` | User | `?pipeline_id=&state=&limit=50&cursor=` | `200 { items: [RunSummary], next_cursor }` |
+| `GET /runs/{run_id}` | User | - | `200 RunDetail` (includes `dag_plan`, `job_runs`, `step_runs`, `artifacts`) |
+| `POST /runs/{run_id}/cancel` | User | `{ reason? }` | `202 { run_id, state }` |
+| `POST /runs/{run_id}/rerun` | User | `{ priority? }` | `201 RunDetail` |
+| `GET /events/stream` | User | SSE (`Last-Event-ID` optional) | `text/event-stream` run/job/runner state deltas |
+| `GET /job-runs/{job_run_id}/logs` | User | `?from_seq=1&limit=500` | `200 { items: [LogEntry], last_seq, eof }` |
+| `GET /job-runs/{job_run_id}/logs/stream` | User | SSE (`?from_seq=` or `Last-Event-ID`) | `text/event-stream` live redacted log events |
+| `GET /artifacts` | User | `?run_id=&name=&limit=50` | `200 { items: [ArtifactMeta] }` |
+| `GET /artifacts/{artifact_id}` | User | - | `200 ArtifactMeta` |
+| `GET /artifacts/{artifact_id}/download` | User/Runner | - | `200 application/gzip` streamed with `Content-Disposition` & `ETag: sha256` |
+| `GET /runners` | User | - | `200 { items: [RunnerDetail] }` |
+| `POST /runners` | User | `{ name, labels, max_concurrency, executor_kinds }` | `201 { runner, enrollment_token }` (token returned once) |
+| `POST /runners/{runner_id}/drain` | User | - | `200 RunnerDetail` |
+| `POST /runners/{runner_id}/undrain` | User | - | `200 RunnerDetail` |
+| `POST /runners/{runner_id}/disable` | User | - | `200 RunnerDetail` |
+| `DELETE /runners/{runner_id}` | User | - | `204` (`409` if active jobs exist) |
+| `POST /runners/{runner_id}/poll` | Runner | `{ available_slots, labels, host_info? }` (long-poll up to 25s) | `200 { jobs: [LeasedJobPayload] }` (empty array on timeout) |
+| `POST /runners/{runner_id}/heartbeat` | Runner | `{ active_job_ids, host_info? }` | `200 { cancel_job_ids: [JobRunId], status }` |
+| `POST /job-runs/{job_run_id}/logs` | Runner | `{ lease_token, events: [LogEvent] }` (batch <= 500 lines) | `202 { accepted_last_seq }` |
+| `POST /job-runs/{job_run_id}/artifacts` | Runner | Multipart tar.gz + `X-Lease-Token`, `X-Artifact-Name`, `X-Retention-Days` | `201 ArtifactMeta` |
+| `POST /job-runs/{job_run_id}/complete` | Runner | `{ lease_token, report: JobExecutionReport }` | `200 { accepted: true, run_state }` |
+| `GET /secrets` | User | `?scope=&pipeline_id=` | `200 { items: [SecretMeta] }` (never returns plaintext/ciphertext) |
+| `PUT /secrets` | User | `{ scope, pipeline_id?, name, value, description? }` | `200 SecretMeta` |
+| `DELETE /secrets/{secret_id}` | User | - | `204` |
+| `GET /audit-events` | User | `?resource_type=&limit=100&cursor=` | `200 { items: [AuditEvent], next_cursor }` |
+| `POST /system/prune` | User | `{ dry_run?: bool }` | `200 { deleted_workspaces, deleted_artifacts, freed_bytes }` |
+
+### 7.4 SSE Event Wire Format
+
+Log stream (`GET /api/v1/job-runs/{id}/logs/stream`):
+```text
+id: 1042
+event: log
+data: {"seq":1042,"timestamp_ms":1734801612441,"stream":"stdout","step_id":"test","text":"test dag::detects_cycle ... ok"}
+
+event: status
+data: {"job_run_id":"0193...","state":"succeeded","exit_code":0}
+
+event: eof
+data: {"job_run_id":"0193...","last_seq":1042}
+```
+
+Slow client policy: broadcast channel buffer = `1024` events per active job. If a client falls behind (`RecvError::Lagged(skipped)`), the server emits `event: lagged` with `{"missed": skipped, "resume_from_seq": last_sent}` and continues cleanly; the UI fetches the gap via `GET /job-runs/{id}/logs?from_seq=...`.
+
+Heartbeat comment `: ping\n\n` every 15 seconds keeps reverse proxies from closing idle streams.
+
+---
+
+## 8. Dashboard UI Design (`ui/`)
+
+Built with **Vite + React 18 in plain JavaScript** (`.jsx`/`.js`, zero TypeScript), CSS custom properties (`tokens.css`) + plain CSS Modules, `@xyflow/react` for DAG graphs, and `lucide-react` for crisp icons.
+
+### 8.1 Information Architecture & Pages
+
+1. **Pipelines (`PipelinesPage.jsx`)**:
+   - Table showing slug, enabled toggle, triggers summary (manual/cron/webhook), last run badge, average duration.
+   - Side drawer with YAML editor (monospace `<textarea>` with live server-side `POST /pipelines/validate` debounced 400ms), inline error path display, and preview DAG graph.
+   - "Run Now" modal rendering declared `on.manual.inputs`, `ref_name`, and `priority`.
+2. **Queue & Runs (`RunsPage.jsx`)**:
+   - Live summary strip: Active Jobs (`X / global_cap`), Queued Jobs, Online Runners, Disk Usage (`GB / max_storage_bytes`).
+   - Filterable runs table (`pipeline`, `state`, `trigger_type`) updated via `GET /events/stream` SSE subscription.
+   - Highlights `wait_reason = "concurrency_group"` so operators immediately see why a queued run is waiting.
+3. **Run Detail: DAG & Live Log Viewer (`RunDetailPage.jsx`)**:
+   - Header bar: pipeline name, `#run_number`, trigger metadata, elapsed timer, Cancel / Re-run buttons.
+   - Top split pane: **React Flow DAG Canvas (`DagCanvas.jsx`)**.
+   - Bottom split pane: **Live Step Log Viewer (`LogViewer.jsx`)** with step selector pills, stdout/stderr/system filter toggles, text search, auto-scroll pin toggle, raw log download button, and timestamp toggle.
+4. **Artifacts (`ArtifactsPage.jsx`)**:
+   - Searchable list by run/pipeline/name, SHA-256 copy button, byte size, file count, expiry countdown, and direct download link.
+5. **Runners (`RunnersPage.jsx`)**:
+   - Runner cards showing `embedded` vs `remote` tag, status badge, label pills, `active_jobs / max_concurrency` bar, host CPU/RAM/Docker info, last heartbeat age, Drain/Undrain/Disable actions.
+   - "Register Remote Runner" dialog showing the one-time `enrollment_token` and ready-to-copy `flamingoo-cli agent ...` command.
+6. **Secrets (`SecretsPage.jsx`)**:
+   - Grouped by `global` vs `pipeline` scope. Shows name, scope, description, `updated_at`, `key_version`.
+   - Create/Rotate form clears input immediately on submit and never displays stored values.
+
+### 8.2 React Flow Graph Integration (`DagCanvas.jsx`)
+
+- **Layout:** Deterministic layered layout computed from `run.dag_plan.layers` (column `x = layer_index * 280`, row `y = node_index * 116`) — zero runtime Dagre/Elk dependency required in v1.
+- **Custom Node (`JobNode`):** Displays job display name, `executor_kind` badge (`shell` / `docker`), state icon/border color, elapsed duration, assigned runner short name, and step completion dots (e.g., `3/4`).
+- **Edges:** `smoothstep` animated dashed stroke when source is `running` or target is `queued`; solid green on `succeeded`; muted dashed gray on `skipped`.
+- **Selection:** Clicking a node updates `selectedJobRunId` in URL query (`?job=<id>`), immediately subscribing `LogViewer.jsx` to `/api/v1/job-runs/{id}/logs/stream` (cancelling the previous `EventSource`).
+- **Read-Only Canvas:** Pan and zoom enabled; dragging/deleting nodes disabled (`nodesDraggable={false}`, `nodesConnectable={false}`) to prevent accidental visual drift from server DAG state.
+
+---
+
+## 9. Security and Isolation Model
+
+### 9.1 Threat Model Boundaries
+
+- **Trusted:** Host root/OS kernel, `flamingood` binary, operator with admin credentials, external master key holder.
+- **Semi-trusted / Untrusted:** Incoming webhook HTTP traffic, YAML pipeline edits from authenticated users, stdout/stderr output from executed commands, uploaded artifact tar archives, remote runner hosts (scoped strictly to their leased jobs).
+
+### 9.2 Controls
+
+1. **Secrets at Rest:**
+   - Encrypted with `XChaCha20-Poly1305` using a fresh 24-byte CSPRNG nonce per write.
+   - Associated Data (AAD) binds ciphertext to `format!("v1:{}:{}:{}", secret_id, scope, name)` preventing row-swapping attacks inside SQLite.
+   - Master key (32 bytes, base64) loaded from `FLAMINGOO_MASTER_KEY_FILE` (must have mode `0600` on Linux; startup fails if readable by group/others) or `FLAMINGOO_MASTER_KEY`.
+   - Zeroized in memory on drop (`zeroize::Zeroizing`).
+2. **Least-Privilege Secret Injection:**
+   - Jobs only receive secrets explicitly listed in `jobs.<id>.secrets` (pipeline scope overrides global scope).
+   - Secrets are passed directly in the child `Command::env` map or Docker container `Env` array — never echoed into command lines or written to shell script files on disk.
+   - Note for remote runners: controller sends only the leased job's allowlisted decrypted secrets over TLS in the `/poll` response; remote agent holds them in `Zeroizing` memory and never persists them. Remote runner TLS is strongly recommended (warnings logged on startup if non-loopback plain HTTP is configured).
+3. **Streaming Log Redaction (`SecretRedactor`):**
+   - Compiled `aho_corasick::AhoCorasick` automaton containing every injected secret value (>= 4 bytes), plus URL-encoded and standard base64-encoded variants.
+   - Maintains a trailing overlap buffer of `max_pattern_len - 1` bytes across stdout/stderr chunk reads so secrets split across OS pipe boundaries are still caught and replaced with `[REDACTED]`.
+   - Flushes trailing bytes cleanly on EOF.
+4. **Webhook Security:**
+   - Body read into bounded buffer (default max `5 MB`).
+   - HMAC-SHA256 verified using `subtle::ConstantTimeEq` before JSON parsing.
+   - Replay/duplicate suppression via unique `idempotency_key` index.
+5. **Process & Container Isolation:**
+   - `LocalShell`: executes inside unique `<workspace_root>/<run_id>/<job_run_id>` with mode `0700`, stripped base environment (`env_clear()` followed by safe `PATH`, `HOME=<workspace>`, `TMPDIR=<workspace>/.tmp`, pipeline/job/step `env`, and allowlisted secrets). Spawned in isolated process group (`process_group(0)`).
+   - `DockerContainer`: runs with `SecurityOpt: ["no-new-privileges:true"]`, `CapDrop: ["ALL"]` (configurable allowlist via server policy), configurable CPU/memory limits (`Memory`, `NanoCpus`), and bind-mounts only the job's workspace directory (no Docker socket mounted into build containers by default).
+   - **Important trade-off statement:** `LocalShell` shares the host kernel and UID with `flamingood`. Untrusted third-party build code should target `DockerContainer` runners (or dedicated unprivileged remote VM agents).
+6. **Artifact & Workspace Path Sandboxing:**
+   - All `working_dir` values are normalized and rejected if absolute or containing `..`.
+   - Artifact upload resolves globs relative to workspace root, canonicalizes every matched file, and rejects symlinks escaping the workspace root.
+   - Artifact extraction (`tar.gz`) rejects entries containing `..`, absolute paths, hardlinks, symlinks pointing outside target directory, FIFOs, and block/char devices. Enforces decompression byte limit (`max_extracted_bytes`, default `1 GB`) to prevent zip/tar bombs.
+
+---
+
+## 10. Test Plan
+
+| Suite | Location | Scope & Key Assertions |
+|---|---|---|
+| **YAML & Expression Unit Tests** | `crates/flamingoo-core` | Rejects unknown fields (`deny_unknown_fields`), invalid job/step IDs, >256 KB YAML, bad cron expressions. Tests `expr.rs` (`success()`, `failure()`, `always()`, boolean precedence, no panics on malformed syntax). |
+| **DAG Planner & Cycle Detection** | `crates/flamingoo-core` | Linear chain, diamond DAG, disconnected roots, self-cycle (`a -> a`), 2-node and 4-node cycles, missing `needs` reference, >128 jobs rejection, deterministic `topo_order` and `layers`, `skipped` propagation vs `if: always()`. |
+| **Security & Redaction Tests** | `crates/flamingoo-core` | XChaCha20 round-trip, wrong AAD rejection, wrong key rejection. Streaming `SecretRedactor` catches raw, base64, URL-encoded secrets split cleanly across 1-byte and 7-byte chunk boundaries. Webhook HMAC valid/invalid/tampered body/missing header. Artifact tar-slip (`../escape`), symlink escape, and decompression bomb rejection. |
+| **Queue Concurrency & Label Tests** | `crates/flamingoo-core` + `flamingood` | Priority ordering (`100` before `50` before `10`), FIFO tie-break, label superset matching (`["linux","docker"]` rejects `["linux","shell"]`), global concurrency cap respected, `concurrency.group` with `cancel_in_progress: true` and `false`, double-lease prevention under concurrent tokio tasks. |
+| **Cancellation & Orphan Cleanup** | `crates/flamingood` (integration) | Spawns shell script launching background child (`sleep 120 & echo $! > pidfile; wait`). Issues cancel via API. Asserts job reaches `cancelled` within 7s, both parent and grandchild PIDs are dead in `/proc`, and workspace cleanup succeeds. Includes Docker stop/remove test (feature-gated/skipped cleanly if Docker socket unavailable). |
+| **Crash Recovery Reconciliation** | `crates/flamingood` (integration) | Seeds SQLite with in-flight embedded PID (spawned real dummy child process with recorded `start_ticks`), stale PID mismatch (verifies PID-reuse protection does NOT kill unrelated process), expired remote lease, fresh remote lease, and `cancelling` run. Calls `recovery::reconcile()`. Asserts exact terminal states, dead owned child, untouched foreign PID, untouched fresh remote lease, and `system.startup_recovery` audit row. |
+| **Log Streaming & Replay Tests** | `crates/flamingood` (integration) | Connects SSE client mid-run, verifies zero dropped/duplicate `seq` numbers, disconnects, writes 200 lines, reconnects with `Last-Event-ID`, verifies seamless catch-up + live tail + `eof` event. Scans entire `<data_dir>` to verify zero plaintext secrets exist. |
+| **API Smoke Tests** | `crates/flamingood` (integration) | Full lifecycle: healthz/readyz -> login (cookie + CSRF enforced) -> create secret -> create pipeline -> trigger manual run -> verify webhook HMAC accept/dedupe/reject -> poll/complete via simulated remote agent -> download artifact & verify SHA-256 -> drain/undrain runner -> inspect audit events -> run manual prune. |
+| **UI Build & Smoke Check** | `ui/` | `npm run build` succeeds with zero errors and emits `ui/dist`. Static asset serving test confirms `flamingood` serves SPA `index.html` fallback for client routes. |
