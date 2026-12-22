@@ -114,6 +114,7 @@ enum RunnerAction {
     List,
     Drain { runner_id: String },
     Undrain { runner_id: String },
+    Rm { runner_id: String },
 }
 
 #[tokio::main]
@@ -241,6 +242,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .post_json(&format!("/api/v1/runners/{runner_id}/undrain"), None)
                     .await?;
                 println!("{}", serde_json::to_string_pretty(&res)?);
+            }
+            RunnerAction::Rm { runner_id } => {
+                api.delete(&format!("/api/v1/runners/{runner_id}")).await?;
+                println!("deleted {runner_id}");
             }
         },
         Command::Agent {
