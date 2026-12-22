@@ -10,6 +10,10 @@ case "$1" in
             adduser --system --ingroup flamingoo-worker --home /var/lib/flamingoo-worker --shell /usr/sbin/nologin flamingoo-worker
         fi
         install -d -o root -g flamingoo-worker -m 0750 /etc/flamingoo-worker
+        if [ -f /etc/flamingoo-worker/agent.toml ]; then
+            chown root:flamingoo-worker /etc/flamingoo-worker/agent.toml
+            chmod 0640 /etc/flamingoo-worker/agent.toml
+        fi
         install -d -o flamingoo-worker -g flamingoo-worker -m 0750 /var/lib/flamingoo-worker
         systemctl daemon-reload >/dev/null 2>&1 || true
         if [ -n "$2" ]; then
