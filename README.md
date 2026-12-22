@@ -6,7 +6,7 @@ It replaces heavy external automation stacks with a single SQLite-backed control
 
 ## Status
 
-Current release line: `v0.1.1` (Linux-first).
+Current release line: `v0.1.2` (Linux-first).
 
 ## Key Features
 
@@ -39,6 +39,22 @@ Current release line: `v0.1.1` (Linux-first).
 - [Requirements](REQUIREMENTS.md) — Functional requirements and canonical pipeline YAML specification.
 - [Architecture](ARCHITECTURE.md) — Detailed system design, SQLite schema, state machines, and threat model.
 - [Operating Guide for Contributors](AGENTS.md) — Repository boundaries, coding conventions, invariants, and verification commands.
+
+## Quick Install (Debian / Ubuntu)
+
+One line (downloads verified release `.deb` packages, bundles the web dashboard, picks a free port if `8080` is busy, and verifies health):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh | sudo bash
+```
+
+Optional flags: `--role controller|worker|all`, `--port 8085`, `--version vX.Y.Z`, or `--local-dir <dir>` for offline installs.
+
+When the signed APT Pages repository is enabled:
+
+```bash
+curl -fsSL https://tushar-codespace.github.io/flamingoo/install-apt.sh | sudo bash
+```
 
 ## Quick Start (From Source)
 

@@ -19,30 +19,20 @@ jobs:
         with:
           node-version: "20"
       - name: Build UI
-        run: cd ui && npm install && npm run build
+        run: cd ui && npm ci && npm run build
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install cargo-deb
-        run: cargo install cargo-deb --locked
-      - name: Build Debian packages
+      - name: Build release binaries
+        run: cargo build --release --workspace
+      - name: Build Debian packages and checksums
         run: |
           set -euo pipefail
-          cargo deb -p flamingood --features embed-ui
-          cargo deb -p flamingoo-cli
-          mkdir -p dist-deb
-          cp target/debian/*.deb dist-deb/
-          DAEMON_VER="$(dpkg-deb -f target/debian/flamingood_*.deb Version)"
-          CLI_VER="$(dpkg-deb -f target/debian/flamingoo-cli_*.deb Version)"
-          rm -rf /tmp/flamingoo-meta
-          cp -r packaging/metapackage /tmp/flamingoo-meta
-          sed -i "s/^Version: .*/Version: ${DAEMON_VER}/" /tmp/flamingoo-meta/DEBIAN/control
-          sed -i "s/^Depends: .*/Depends: flamingood (= ${DAEMON_VER}), flamingoo-cli (= ${CLI_VER})/" /tmp/flamingoo-meta/DEBIAN/control
-          cp packaging/debian/flamingoo/postinst /tmp/flamingoo-meta/DEBIAN/postinst
-          chmod 0755 /tmp/flamingoo-meta/DEBIAN/postinst
-          dpkg-deb --root-owner-group --build /tmp/flamingoo-meta "dist-deb/flamingoo_${DAEMON_VER}_all.deb"
+          ./scripts/build-deb.sh "${GITHUB_REF_NAME}" amd64 target/release ui/dist dist-deb
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-deb/*.deb
+          files: |
+            dist-deb/*.deb
+            dist-deb/SHA256SUMS
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
           generate_release_notes: true
       - name: Build and sign APT repository
@@ -55,6 +45,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils
           mkdir -p apt-repo/pool/main/f/flamingoo apt-repo/dists/stable/main/binary-amd64
           cp dist-deb/*.deb apt-repo/pool/main/f/flamingoo/
+          cp packaging/pages/index.html packaging/pages/install-apt.sh apt-repo/
+          chmod 0755 apt-repo/install-apt.sh
           (cd apt-repo && dpkg-scanpackages --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages)
           gzip -k -f apt-repo/dists/stable/main/binary-amd64/Packages
           apt-ftparchive release apt-repo/dists/stable > apt-repo/dists/stable/Release

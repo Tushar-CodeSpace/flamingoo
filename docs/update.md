@@ -22,6 +22,14 @@ This guide explains how to safely update `flamingoo`, verify the upgrade, handle
 
 SQLite migrations run automatically when `flamingood` starts and are forward-only. On restart, `flamingood` executes startup reconciliation, preserving in-flight remote worker leases within `remote_lease_startup_grace_secs` while finalizing orphaned embedded jobs.
 
+## Quick Update (One-Line Installer)
+
+Re-running the installer downloads the latest verified `.deb` release, preserves your config/keys/data, keeps your configured port, and verifies `/api/v1/healthz`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh | sudo bash
+```
+
 ## Updating via APT Repository
 
 ```bash
@@ -41,19 +49,14 @@ Download the new release `.deb` files, then upgrade in place:
 
 ```bash
 # Single-node (controller + local worker)
-sudo dpkg -i flamingood_*.deb flamingoo-cli_*.deb flamingoo_*_all.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingood_*.deb ./flamingoo-cli_*.deb ./flamingoo_*_all.deb
 
 # Controller only
-sudo dpkg -i flamingood_*.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingood_*.deb
 
 # Remote worker only
-sudo dpkg -i flamingoo-cli_*.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingoo-cli_*.deb
 ```
-
-If you serve the dashboard from `/usr/share/flamingoo/ui`, refresh the built `ui/dist` files as described in [Install Guide](install.md#web-dashboard-assets-on-deb-installs) and restart `flamingood.service`.
 
 ## Updating from Source
 
