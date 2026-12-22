@@ -3,29 +3,550 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>flamingoo APT Repository</title>
+  <title>flamingoo — Self-Hosted CI/CD Server &amp; Signed APT Repository</title>
+  <meta name="description" content="Self-hosted, local-first CI/CD and automation server written in Rust with YAML DAG pipelines, SQLite-backed queue, encrypted secrets, web dashboard, and signed Debian/Ubuntu APT repository.">
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.55; color: #18181b; }
-    pre { background: #f4f4f5; padding: 0.9rem 1rem; border-radius: 6px; overflow-x: auto; }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
-    a { color: #b91c1c; }
+    :root {
+      --bg: #09090b;
+      --bg-subtle: #0f0f12;
+      --surface: #111114;
+      --surface-2: #070709;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --accent-border: rgba(249, 115, 22, 0.36);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.12);
+      --ok-border: rgba(52, 211, 153, 0.3);
+      --info: #60a5fa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--info); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.88em;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(9, 9, 11, 0.88);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 0;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.08rem;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .brand:hover { text-decoration: none; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--ok-border);
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+    .nav-links {
+      display: flex;
+      gap: 18px;
+      font-size: 0.9rem;
+      flex-wrap: wrap;
+    }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .hero {
+      padding: 52px 0 36px;
+      background: radial-gradient(640px 260px at 12% 0%, rgba(249, 115, 22, 0.14), transparent 72%);
+    }
+    .hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: 3px 11px;
+      margin-bottom: 16px;
+      letter-spacing: 0.03em;
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 4vw, 2.75rem);
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      max-width: 780px;
+    }
+    .hero-sub {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 1.05rem;
+      max-width: 700px;
+    }
+    .cta-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--border-strong); text-decoration: none; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #09090b;
+    }
+    .btn-primary:hover { filter: brightness(1.08); border-color: var(--accent); }
+
+    section { padding: 34px 0; border-top: 1px solid #18181b; }
+    h2 { margin: 0 0 8px; font-size: 1.45rem; letter-spacing: -0.02em; }
+    h3 { margin: 0 0 8px; font-size: 1.04rem; }
+    .section-lead { margin: 0 0 18px; color: var(--muted); max-width: 720px; font-size: 0.96rem; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .card-kicker {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--ok);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+    .card-kicker.amber { color: var(--accent); }
+
+    .code-wrap { position: relative; margin-top: 12px; }
+    pre {
+      margin: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 76px 14px 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: #e4e4e7;
+      line-height: 1.55;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    .copy-btn {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 4px 9px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .arch-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      overflow-x: auto;
+    }
+    .arch-box svg { display: block; width: 100%; min-width: 680px; height: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: var(--bg-subtle);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .note {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: #fed7aa;
+      font-size: 0.88rem;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 36px;
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+    footer a { color: var(--muted); }
+    footer a:hover { color: var(--text); }
   </style>
 </head>
 <body>
-  <h1>flamingoo APT Repository</h1>
-  <p>Self-hosted, local-first CI/CD and automation server written in Rust.</p>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#top">
+        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#f97316"/>
+          <path d="M17.4 6.8C15.1 9.6 13.7 11.6 13.5 13.8C12.1 12.8 11.4 11.5 11.3 10.1C8.8 12.4 7.8 15.2 8.1 18.2C8.5 22.2 11.8 25.2 16 25.2C20.4 25.2 23.9 21.8 23.9 17.4C23.9 13.2 21.1 9.9 17.4 6.8Z" fill="#09090b"/>
+          <path d="M16 22.8C14.2 22.8 12.7 21.4 12.7 19.6C12.7 18.1 13.7 16.9 15.2 15.6C15.8 17.1 17.2 17.8 17.8 19.3C18.2 20.4 17.8 22.8 16 22.8Z" fill="#f97316"/>
+        </svg>
+        <span>flamingoo</span>
+        <span class="badge">v0.1.2</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#install">Install</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#repo-files">APT Index</a>
+        <a href="https://github.com/Tushar-CodeSpace/flamingoo">GitHub</a>
+      </nav>
+    </div>
+  </header>
 
-  <h2>Quick Install (APT)</h2>
-  <pre><code>curl -fsSL https://tushar-codespace.github.io/flamingoo/install-apt.sh | sudo bash</code></pre>
+  <main id="top" class="container">
+    <div class="hero">
+      <div class="hero-kicker">RUST + SQLITE + SIGNED APT</div>
+      <h1>Self-hosted, local-first CI/CD and automation server.</h1>
+      <p class="hero-sub">
+        Run YAML DAG pipelines, encrypted secrets, indexed NDJSON logs, artifacts, and isolated worker agents on your own Linux box with a bundled React web dashboard and seamless <code>apt update &amp;&amp; apt upgrade</code> delivery.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#install">Install on Debian / Ubuntu</a>
+        <a class="btn" href="https://github.com/Tushar-CodeSpace/flamingoo/releases">GitHub Releases</a>
+        <a class="btn" href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/docs/install.md">Install Guide</a>
+      </div>
+    </div>
 
-  <h2>Update</h2>
-  <pre><code>sudo apt update &amp;&amp; sudo apt upgrade</code></pre>
+    <section id="install">
+      <h2>Install &amp; Update via APT</h2>
+      <p class="section-lead">
+        All release packages are signed with a dedicated RSA-4096 GPG key and published to this GitHub Pages APT repository. Future releases install cleanly through standard <code>apt</code>.
+      </p>
 
-  <h2>Source and Documentation</h2>
-  <p>
-    <a href="https://github.com/Tushar-CodeSpace/flamingoo">GitHub Repository</a> |
-    <a href="https://github.com/Tushar-CodeSpace/flamingoo/releases">Releases</a> |
-    <a href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/docs/install.md">Install Guide</a>
-  </p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-kicker">Recommended (Auto Port + APT Repo)</div>
+          <h3>One-Line Smart Installer</h3>
+          <p>Installs verified release <code>.deb</code> packages, auto-selects a free port if <code>8080</code> is occupied, registers this APT repo, and waits for <code>/api/v1/healthz</code>.</p>
+          <div class="code-wrap">
+            <pre><code id="cmd-smart">curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh | sudo bash</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-smart">Copy</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">Direct APT Setup</div>
+          <h3>Signed APT One-Liner</h3>
+          <p>Configures <code>/etc/apt/keyrings/flamingoo.gpg</code>, adds the repository source list, and installs the <code>flamingoo</code> meta-package.</p>
+          <div class="code-wrap">
+            <pre><code id="cmd-apt">curl -fsSL https://tushar-codespace.github.io/flamingoo/install-apt.sh | sudo bash</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-apt">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top: 16px;">
+        <div class="card">
+          <div class="card-kicker amber">Manual APT Configuration</div>
+          <h3>Add Keyring &amp; Source List</h3>
+          <div class="code-wrap">
+            <pre><code id="cmd-manual">sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://tushar-codespace.github.io/flamingoo/flamingoo-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/flamingoo.gpg &gt;/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/flamingoo.gpg arch=amd64] https://tushar-codespace.github.io/flamingoo stable main" \
+  | sudo tee /etc/apt/sources.list.d/flamingoo.list &gt;/dev/null
+sudo apt update &amp;&amp; sudo apt install -y flamingoo</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-manual">Copy</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">Seamless Upgrades</div>
+          <h3>Update to New Releases</h3>
+          <p>Preserves <code>/etc/flamingoo/master.key</code>, <code>flamingood.toml</code>, SQLite DB, logs, and artifacts. SQLite migrations run automatically on startup.</p>
+          <div class="code-wrap">
+            <pre><code id="cmd-upgrade">sudo apt update &amp;&amp; sudo apt upgrade</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-upgrade">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="note">
+        Default bootstrap login is <code>admin</code> / <code>admin</code> on localhost. Change it with <code>sudo systemctl stop flamingood &amp;&amp; sudo -u flamingoo flamingood --config /etc/flamingoo/flamingood.toml set-admin-password &amp;&amp; sudo systemctl start flamingood</code> before exposing beyond <code>127.0.0.1</code>.
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <h2>Quick Start</h2>
+      <p class="section-lead">Verify services, check readiness, validate pipeline YAML locally, and inspect runners using <code>flamingoo-cli</code>.</p>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-kicker">Services &amp; Health</div>
+          <h3>Verify Controller and Worker</h3>
+          <div class="code-wrap">
+            <pre><code id="cmd-health">sudo systemctl status flamingood.service flamingoo-agent.service --no-pager
+curl -fsS http://127.0.0.1:8080/api/v1/healthz
+curl -fsS http://127.0.0.1:8080/api/v1/readyz</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-health">Copy</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-kicker">CLI Workflow</div>
+          <h3>Validate Pipelines &amp; Manage Runs</h3>
+          <div class="code-wrap">
+            <pre><code id="cmd-cli">flamingoo-cli validate pipeline.yml
+flamingoo-cli dag pipeline.yml
+flamingoo-cli runner list
+flamingoo-cli run list</code></pre>
+            <button class="copy-btn" type="button" data-copy="cmd-cli">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>Built-In Capabilities</h2>
+      <p class="section-lead">Designed as a compact, security-hardened alternative to heavy CI/CD stacks on Linux hosts and developer machines.</p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-kicker">Pipelines</div>
+          <h3>YAML &amp; Deterministic DAGs</h3>
+          <p>Strict <code>deny_unknown_fields</code> schema validation, Kahn topological layering, conditional <code>if:</code> expressions, outputs, and cycle detection.</p>
+        </div>
+        <div class="card">
+          <div class="card-kicker">Queue</div>
+          <h3>Authoritative SQLite Store</h3>
+          <p>WAL-mode SQLite database with guarded state transitions, lease TTLs, heartbeat tracking, forward-only migrations, and startup recovery.</p>
+        </div>
+        <div class="card">
+          <div class="card-kicker">Isolation</div>
+          <h3>Separate Controller &amp; Worker</h3>
+          <p><code>flamingood</code> (<code>flamingoo</code> UID) owns secrets and DB while <code>flamingoo-agent</code> (<code>flamingoo-worker</code> UID) executes jobs over outbound long-polling.</p>
+        </div>
+        <div class="card">
+          <div class="card-kicker">Security</div>
+          <h3>Encryption &amp; Redaction</h3>
+          <p><code>XChaCha20-Poly1305</code> secrets at rest, streaming redaction before disk/SSE writes, Argon2id auth, CSRF guards, and constant-time HMAC checks.</p>
+        </div>
+        <div class="card">
+          <div class="card-kicker">Observability</div>
+          <h3>Indexed NDJSON Logs &amp; SSE</h3>
+          <p>Append-only log files on disk (never inside SQLite) with per-line (<code>64 KiB</code>) and per-job (<code>50 MiB</code>) caps plus live SSE streaming.</p>
+        </div>
+        <div class="card">
+          <div class="card-kicker">Dashboard</div>
+          <h3>Bundled React Web UI</h3>
+          <p>Served straight from <code>/usr/share/flamingoo/ui</code> inside the <code>flamingood</code> package with zero runtime Node.js dependency.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>Architecture Overview</h2>
+      <p class="section-lead">Single controller daemon paired with outbound-polling worker agents so build jobs never touch the master encryption key or SQLite database.</p>
+      <div class="arch-box">
+        <svg viewBox="0 0 920 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="flamingoo architecture diagram">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+            </marker>
+            <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+            </marker>
+          </defs>
+
+          <rect x="18" y="42" width="190" height="176" rx="10" fill="#18181b" stroke="#3f3f46"/>
+          <text x="113" y="72" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="11">CLIENTS</text>
+          <rect x="38" y="88" width="150" height="32" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="113" y="109" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Web Dashboard</text>
+          <rect x="38" y="129" width="150" height="32" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="113" y="150" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">flamingoo-cli</text>
+          <rect x="38" y="170" width="150" height="32" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="113" y="191" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Git Webhooks (HMAC)</text>
+
+          <line x1="208" y1="130" x2="278" y2="130" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrowBlue)"/>
+          <text x="243" y="120" text-anchor="middle" fill="#60a5fa" font-family="ui-monospace, monospace" font-size="10">HTTP/SSE</text>
+
+          <rect x="282" y="20" width="320" height="220" rx="12" fill="#18181b" stroke="#f97316" stroke-width="1.5"/>
+          <text x="442" y="48" text-anchor="middle" fill="#f97316" font-family="ui-monospace, monospace" font-size="11" font-weight="700">flamingood (UID: flamingoo)</text>
+          <rect x="304" y="64" width="132" height="44" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="370" y="83" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Axum REST + SSE</text>
+          <text x="370" y="99" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">/api/v1/* + UI</text>
+          <rect x="448" y="64" width="132" height="44" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="514" y="83" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">DAG Scheduler</text>
+          <text x="514" y="99" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">Lease Dispatcher</text>
+          <rect x="304" y="120" width="132" height="44" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="370" y="139" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">SQLite (WAL)</text>
+          <text x="370" y="155" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">flamingoo.db</text>
+          <rect x="448" y="120" width="132" height="44" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="514" y="139" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Secret Vault</text>
+          <text x="514" y="155" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">master.key (0600)</text>
+          <rect x="304" y="176" width="276" height="44" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="442" y="195" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Indexed NDJSON Logs &amp; Artifacts</text>
+          <text x="442" y="211" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">/var/lib/flamingoo/{logs,artifacts}</text>
+
+          <line x1="696" y1="130" x2="606" y2="130" stroke="#f97316" stroke-width="2" marker-end="url(#arrow)"/>
+          <text x="651" y="114" text-anchor="middle" fill="#f97316" font-family="ui-monospace, monospace" font-size="10">Outbound</text>
+          <text x="651" y="148" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">Long-Poll</text>
+
+          <rect x="700" y="42" width="202" height="176" rx="12" fill="#18181b" stroke="#34d399" stroke-width="1.5"/>
+          <text x="801" y="68" text-anchor="middle" fill="#34d399" font-family="ui-monospace, monospace" font-size="11" font-weight="700">flamingoo-agent</text>
+          <text x="801" y="84" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">UID: flamingoo-worker</text>
+          <rect x="720" y="98" width="162" height="32" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="801" y="119" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Ephemeral Workspaces</text>
+          <rect x="720" y="138" width="162" height="32" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="801" y="159" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="12" font-weight="600">Streaming Redactor</text>
+          <rect x="720" y="178" width="162" height="28" rx="6" fill="#09090b" stroke="#27272a"/>
+          <text x="801" y="196" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10">Shell / Docker (opt-in)</text>
+        </svg>
+      </div>
+    </section>
+
+    <section id="repo-files">
+      <h2>Signed APT Repository Index</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Artifact</th>
+            <th>Purpose</th>
+            <th>Link</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>KEY.gpg</code></td>
+            <td>ASCII-armored RSA-4096 public signing key</td>
+            <td><a href="./KEY.gpg">Download KEY.gpg</a></td>
+          </tr>
+          <tr>
+            <td><code>flamingoo-archive-keyring.gpg</code></td>
+            <td>Binary keyring ready for <code>/etc/apt/keyrings/flamingoo.gpg</code></td>
+            <td><a href="./flamingoo-archive-keyring.gpg">Download Keyring</a></td>
+          </tr>
+          <tr>
+            <td><code>install-apt.sh</code></td>
+            <td>Automated Debian/Ubuntu APT setup script</td>
+            <td><a href="./install-apt.sh">View Script</a></td>
+          </tr>
+          <tr>
+            <td><code>dists/stable/InRelease</code></td>
+            <td>Clearsigned APT suite metadata</td>
+            <td><a href="./dists/stable/InRelease">Inspect InRelease</a></td>
+          </tr>
+          <tr>
+            <td><code>dists/stable/Release.gpg</code></td>
+            <td>Detached signature for <code>dists/stable/Release</code></td>
+            <td><a href="./dists/stable/Release.gpg">Download Release.gpg</a></td>
+          </tr>
+          <tr>
+            <td><code>binary-amd64/Packages</code></td>
+            <td>APT package index for <code>x86_64</code> / <code>amd64</code></td>
+            <td><a href="./dists/stable/main/binary-amd64/Packages">Inspect amd64 Packages</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="container">
+    <span>MIT License · Built in Rust by <a href="https://tushar-codespace.github.io/">Tushar Kanti Acharyya</a></span>
+    <span>
+      <a href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/docs/install.md">Install Guide</a> ·
+      <a href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/docs/operations.md">Operations</a> ·
+      <a href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/docs/update.md">Updates</a> ·
+      <a href="https://github.com/Tushar-CodeSpace/flamingoo/blob/main/SECURITY.md">Security</a>
+    </span>
+  </footer>
+
+  <script>
+    document.querySelectorAll('.copy-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.getElementById(btn.getAttribute('data-copy'));
+        if (!el || !navigator.clipboard) return;
+        navigator.clipboard.writeText(el.textContent).then(function () {
+          var prev = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = prev; }, 1600);
+        });
+      });
+    });
+  </script>
 </body>
 </html>
