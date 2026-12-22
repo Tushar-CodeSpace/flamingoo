@@ -3,6 +3,7 @@ import { apiRequest } from "./api/client.js";
 import Layout from "./components/Layout.jsx";
 import { ToastProvider } from "./components/ui/Toast.jsx";
 import ArtifactsPage from "./pages/ArtifactsPage.jsx";
+import DashboardPage from "./pages/DashboardPage.jsx";
 import LoginPage from "./pages/LoginPage.jsx";
 import PipelinesPage from "./pages/PipelinesPage.jsx";
 import RunDetailPage from "./pages/RunDetailPage.jsx";
@@ -27,7 +28,10 @@ function getInitialTheme() {
 
 function parseRoute(pathname) {
   const clean = (pathname || "/").replace(/\/+$/, "") || "/";
-  if (clean === "/" || clean === "/pipelines") {
+  if (clean === "/" || clean === "/dashboard") {
+    return { page: "dashboard", runId: null };
+  }
+  if (clean === "/pipelines") {
     return { page: "pipelines", runId: null };
   }
   if (clean === "/runs") {
@@ -53,10 +57,10 @@ function routeToPath(page, runId) {
   if (page === "run-detail" && runId) {
     return `/runs/${encodeURIComponent(runId)}`;
   }
-  if (["runs", "artifacts", "runners", "secrets", "pipelines"].includes(page)) {
-    return `/${page}`;
+  if (["dashboard", "runs", "artifacts", "runners", "secrets", "pipelines"].includes(page)) {
+    return page === "dashboard" ? "/" : `/${page}`;
   }
-  return "/pipelines";
+  return "/";
 }
 
 export default function App() {
@@ -149,8 +153,10 @@ export default function App() {
             <RunnersPage />
           ) : page === "secrets" ? (
             <SecretsPage />
-          ) : (
+          ) : page === "pipelines" ? (
             <PipelinesPage onOpenRun={openRun} />
+          ) : (
+            <DashboardPage onNavigate={(p) => navigate(p)} onOpenRun={openRun} />
           )}
         </Layout>
       )}

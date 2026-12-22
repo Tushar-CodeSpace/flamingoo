@@ -4,6 +4,7 @@ import {
   Archive,
   GitBranch,
   KeyRound,
+  LayoutDashboard,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -17,6 +18,7 @@ import CommandPalette from "./ui/CommandPalette.jsx";
 import { Button, ThemeToggle, Tooltip } from "./ui/index.jsx";
 
 const NAV = [
+  { id: "dashboard", label: "Overview", icon: LayoutDashboard },
   { id: "pipelines", label: "Pipelines", icon: GitBranch },
   { id: "runs", label: "Queue & Runs", icon: Activity },
   { id: "artifacts", label: "Artifacts", icon: Archive },
@@ -25,6 +27,7 @@ const NAV = [
 ];
 
 const TITLES = {
+  dashboard: "Overview",
   pipelines: "Pipelines",
   runs: "Queue & Runs",
   artifacts: "Artifacts",
@@ -43,6 +46,7 @@ export default function Layout({
   children
 }) {
   const [telemetry, setTelemetry] = useState({ running: 0, queued: 0, runnersOnline: 0 });
+  const [version, setVersion] = useState("");
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem("flamingoo_sidebar_collapsed") === "true";
@@ -95,6 +99,13 @@ export default function Layout({
       }
     }
     refresh();
+    apiRequest("/healthz")
+      .then((h) => {
+        if (alive && h?.version) {
+          setVersion(h.version);
+        }
+      })
+      .catch(() => {});
     const es = openEventStream("/events/stream", {
       "run.created": () => refresh(),
       "run.state": () => refresh()
@@ -191,7 +202,9 @@ export default function Layout({
               <span className="dot ok" />
               <strong style={{ color: "var(--foreground)", fontSize: 11.5 }}>Controller Ready</strong>
             </div>
-            <span className="muted mono" style={{ fontSize: 11 }}>v0.1.0 · Ctrl+K palette</span>
+            <span className="muted mono" style={{ fontSize: 11 }}>
+              {version ? `v${version}` : "flamingoo"} · Ctrl+K palette
+            </span>
           </div>
         ) : null}
       </aside>
