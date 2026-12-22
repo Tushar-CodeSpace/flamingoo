@@ -81,6 +81,101 @@ const ACTION_MODULES = [
           toolchain: stable`
   },
   {
+    label: "ansible/ssh-exec@v1",
+    snippet: `      - id: ssh_exec
+        name: Run command over SSH
+        uses: ansible/ssh-exec@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          port: "22"
+          key_secret: SSH_PRIVATE_KEY
+          command: |
+            uname -a
+            uptime`
+  },
+  {
+    label: "ansible/ssh-copy@v1",
+    snippet: `      - id: ssh_copy
+        name: Copy file over SCP
+        uses: ansible/ssh-copy@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          key_secret: SSH_PRIVATE_KEY
+          src: ./dist/app
+          dest: /opt/app/`
+  },
+  {
+    label: "ansible/ping@v1",
+    snippet: `      - id: ping_host
+        name: Ansible ping host
+        uses: ansible/ping@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          key_secret: SSH_PRIVATE_KEY`
+  },
+  {
+    label: "ansible/apt@v1",
+    snippet: `      - id: install_pkg
+        name: Install package via Ansible apt
+        uses: ansible/apt@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          key_secret: SSH_PRIVATE_KEY
+          become: "true"
+          name: nginx
+          state: present
+          update_cache: "true"`
+  },
+  {
+    label: "ansible/systemd@v1",
+    snippet: `      - id: restart_svc
+        name: Restart service via Ansible systemd
+        uses: ansible/systemd@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          key_secret: SSH_PRIVATE_KEY
+          become: "true"
+          name: nginx
+          state: restarted
+          enabled: "true"`
+  },
+  {
+    label: "ansible/module@v1",
+    snippet: `      - id: ansible_mod
+        name: Run pre-loaded Ansible module
+        uses: ansible/module@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          password_secret: SSH_PASSWORD
+          become: "true"
+          module: ansible.builtin.file
+          args: path=/opt/app state=directory mode=0755`
+  },
+  {
+    label: "ansible/playbook@v1",
+    snippet: `      - id: run_playbook
+        name: Run Ansible playbook
+        uses: ansible/playbook@v1
+        with:
+          host: 10.0.0.10
+          user: ubuntu
+          key_secret: SSH_PRIVATE_KEY
+          become: "true"
+          playbook: |
+            - hosts: targets
+              tasks:
+                - name: Ensure curl is installed
+                  ansible.builtin.apt:
+                    name: curl
+                    state: present`
+  },
+  {
     label: "Local composite action (./...)",
     snippet: `      - id: custom_action
         name: Run local composite action
