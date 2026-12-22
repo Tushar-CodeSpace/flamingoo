@@ -1,9 +1,9 @@
 Package: flamingoo
-Version: 0.1.0
+Version: 0.1.0-1
 Section: devel
 Priority: optional
 Architecture: all
 Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
-Depends: flamingood (= 0.1.0), flamingoo-cli (= 0.1.0)
+Depends: flamingood (= 0.1.0-1), flamingoo-cli (= 0.1.0-1)
 Description: Self-hosted local-first Actions and automation server
  Meta-package installing flamingood controller daemon and flamingoo-cli worker agent.
