@@ -113,7 +113,7 @@ jobs:
           gpg --batch --yes --armor --export > "$APT_DIR/KEY.gpg"
           gpg --batch --yes --export > "$APT_DIR/flamingoo-archive-keyring.gpg"
 
-          cp packaging/pages/index.html "$APT_DIR/index.html"
+          sed "s/{{VERSION}}/${RELEASE_TAG}/g" packaging/pages/index.html > "$APT_DIR/index.html"
           cp packaging/pages/install-apt.sh "$APT_DIR/install-apt.sh"
           chmod 0755 "$APT_DIR/install-apt.sh"
           touch "$APT_DIR/.nojekyll"
