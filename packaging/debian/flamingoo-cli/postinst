@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        if ! getent group flamingoo-worker >/dev/null 2>&1; then
+            addgroup --system flamingoo-worker
+        fi
+        if ! getent passwd flamingoo-worker >/dev/null 2>&1; then
+            adduser --system --ingroup flamingoo-worker --home /var/lib/flamingoo-worker --shell /usr/sbin/nologin flamingoo-worker
+        fi
+        install -d -o root -g flamingoo-worker -m 0750 /etc/flamingoo-worker
+        install -d -o flamingoo-worker -g flamingoo-worker -m 0750 /var/lib/flamingoo-worker
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        if [ -n "$2" ]; then
+            systemctl try-restart flamingoo-agent.service >/dev/null 2>&1 || true
+        fi
+        ;;
+esac

@@ -1,0 +1,9 @@
+# Reference environment settings for flamingoo-agent.service.
+# flamingoo-cli reads configuration from environment variables in /etc/flamingoo-worker/agent.env:
+#
+#   FLAMINGOO_SERVER=http://127.0.0.1:8080
+#   FLAMINGOO_RUNNER_ID=<runner-uuid>
+#   FLAMINGOO_AGENT_TOKEN_FILE=/etc/flamingoo-worker/agent.token
+#   FLAMINGOO_WORKSPACE_ROOT=/var/lib/flamingoo-worker
+#   FLAMINGOO_CONCURRENCY=2
+#   RUST_LOG=info

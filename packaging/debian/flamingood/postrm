@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        rm -rf /var/lib/flamingoo /etc/flamingoo /var/log/flamingoo
+        ;;
+esac

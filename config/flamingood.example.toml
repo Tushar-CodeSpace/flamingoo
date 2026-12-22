@@ -1,0 +1,36 @@
+# Sample configuration for flamingood (copy to /etc/flamingoo/flamingood.toml)
+
+instance_id = "flamingoo-local"
+bind_addr = "127.0.0.1:8080"
+data_dir = "/var/lib/flamingoo"
+log_dir = "/var/log/flamingoo"
+ui_dist_dir = "/usr/share/flamingoo/ui"
+master_key_file = "/etc/flamingoo/master.key"
+
+# Opt-in only: embedded LocalShell shares flamingood's UID and has zero secret isolation.
+allow_embedded_shell = false
+
+[scheduler]
+global_active_cap = 4
+lease_ttl_secs = 45
+heartbeat_offline_secs = 30
+remote_lease_startup_grace_secs = 60
+poll_timeout_secs = 25
+
+[retention]
+artifact_default_days = 14
+log_default_days = 30
+failed_workspace_hours = 24
+max_storage_bytes = 21474836480 # 20 GiB
+janitor_interval_secs = 900
+docker_image_prune_max_age_days = 14
+
+[limits]
+max_yaml_bytes = 262144         # 256 KiB
+max_webhook_bytes = 5242880     # 5 MiB
+max_log_line_bytes = 65536      # 64 KiB
+max_job_log_bytes = 52428800    # 50 MiB
+max_artifact_bytes = 262144000  # 250 MiB
+max_extracted_bytes = 1073741824 # 1 GiB
+default_image_pull_timeout_secs = 300
+cancel_grace_secs = 5

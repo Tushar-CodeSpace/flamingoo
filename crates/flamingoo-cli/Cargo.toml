@@ -1,0 +1,34 @@
+[package]
+name = "flamingoo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flamingoo-core.workspace = true
+clap.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[package.metadata.deb]
+maintainer = "Tushar Kanti Acharyya <tushar.codespace@gmail.com>"
+depends = "libc6, ca-certificates, systemd"
+section = "devel"
+priority = "optional"
+assets = [
+    ["target/release/flamingoo-cli", "usr/bin/flamingoo-cli", "755"],
+    ["../../packaging/systemd/flamingoo-agent.service", "lib/systemd/system/flamingoo-agent.service", "644"],
+    ["../../packaging/etc/agent.toml", "etc/flamingoo-worker/agent.toml", "640"],
+]
+conf-files = ["/etc/flamingoo-worker/agent.toml"]
+maintainer-scripts = "../../packaging/debian/flamingoo-cli/"

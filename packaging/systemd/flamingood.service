@@ -1,0 +1,22 @@
+[Unit]
+Description=flamingoo CI/CD Controller Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=flamingoo
+Group=flamingoo
+ExecStart=/usr/bin/flamingood --config /etc/flamingoo/flamingood.toml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/flamingoo /var/log/flamingoo
+
+[Install]
+WantedBy=multi-user.target
