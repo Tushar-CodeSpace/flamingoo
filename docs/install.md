@@ -10,65 +10,77 @@ This guide covers installing `flamingoo` on Linux using Debian packages (`.deb`)
 - **Building from source:** Rust `1.82+`, `cargo`, Node.js `20+`, and `npm`.
 - **Building `.deb` packages locally:** `cargo-deb` and `dpkg-deb`.
 
-## Method 1: Install from GitHub Release `.deb` Packages
+## Method 1: One-Line Installer (Recommended)
 
-Tagged releases publish three Debian packages:
+Installs `flamingood` (with the built web dashboard bundled at `/usr/share/flamingoo/ui`), `flamingoo-cli`, and the `flamingoo` metapackage from GitHub Releases, verifies `SHA256SUMS`, automatically picks a free local port if `8080` is already busy, starts both `systemd` services, and waits for `/api/v1/healthz`:
 
-- `flamingood_<version>_amd64.deb` — Controller daemon, `flamingood.service`, and `/etc/flamingoo/flamingood.toml`.
+```bash
+curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh | sudo bash
+```
+
+Pass flags after `bash -s --` when needed:
+
+```bash
+# Controller only on a specific port
+curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh \
+  | sudo bash -s -- --role controller --port 8085
+
+# Worker agent only
+curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/flamingoo/main/scripts/install.sh \
+  | sudo bash -s -- --role worker
+
+# Offline / local directory install
+sudo ./scripts/install.sh --local-dir dist-deb
+```
+
+## Method 2: Install from GitHub Release `.deb` Packages
+
+Tagged releases publish three Debian packages plus `SHA256SUMS`:
+
+- `flamingood_<version>_amd64.deb` — Controller daemon, bundled web dashboard (`/usr/share/flamingoo/ui`), `flamingood.service`, and `/etc/flamingoo/flamingood.toml`.
 - `flamingoo-cli_<version>_amd64.deb` — CLI and worker agent, `flamingoo-agent.service`, and reference `/etc/flamingoo-worker/agent.toml`.
-- `flamingoo_<version>_all.deb` — Metapackage installing both `flamingood` and `flamingoo-cli` and auto-provisioning a local worker runner on fresh install.
+- `flamingoo_<version>_all.deb` — Metapackage installing both `flamingood` and `flamingoo-cli` and auto-provisioning a local worker runner on install when `/etc/flamingoo-worker/agent.token` does not exist.
 
 Download the `.deb` assets for the release you want from [GitHub Releases](https://github.com/Tushar-CodeSpace/flamingoo/releases), then install:
 
 ### Single-Node Install (Controller + Local Worker)
 
 ```bash
-sudo dpkg -i flamingood_*.deb flamingoo-cli_*.deb flamingoo_*_all.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingood_*.deb ./flamingoo-cli_*.deb ./flamingoo_*_all.deb
 ```
 
 On a fresh install, the maintainer scripts automatically:
 
 1. Create system users and groups `flamingoo` and `flamingoo-worker`.
 2. Create `/etc/flamingoo` (`0750`), `/var/lib/flamingoo` (`0750`), `/var/log/flamingoo` (`0750`), `/etc/flamingoo-worker` (`0750`), and `/var/lib/flamingoo-worker` (`0750`).
-3. Generate `/etc/flamingoo/master.key` (`0600`, owned by `flamingoo:flamingoo`) if it does not already exist.
-4. Register a local worker runner using `flamingood init-local-agent` and write `/etc/flamingoo-worker/agent.token` and `/etc/flamingoo-worker/agent.env` (`0600`, owned by `flamingoo-worker:flamingoo-worker`).
-5. Enable and start `flamingood.service` and `flamingoo-agent.service`.
+3. Ensure `/etc/flamingoo/flamingood.toml` is `root:flamingoo` (`0640`) and `/etc/flamingoo-worker/agent.toml` is `root:flamingoo-worker` (`0640`) without overwriting edits.
+4. Generate `/etc/flamingoo/master.key` (`0600`, owned by `flamingoo:flamingoo`) if it does not already exist.
+5. Register a local worker runner using `flamingood init-local-agent` and write `/etc/flamingoo-worker/agent.token` and `/etc/flamingoo-worker/agent.env` (`0600`, owned by `flamingoo-worker:flamingoo-worker`).
+6. Enable and start `flamingood.service` and `flamingoo-agent.service`.
 
 ### Controller Only
 
 ```bash
-sudo dpkg -i flamingood_*.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingood_*.deb
 ```
 
 ### Remote Worker Only
 
 ```bash
-sudo dpkg -i flamingoo-cli_*.deb
-sudo apt-get install -f -y
+sudo apt-get install -y ./flamingoo-cli_*.deb
 ```
 
 See [Configuring a Remote Worker](#configuring-a-remote-worker) below to connect the worker to your controller.
 
-### Web Dashboard Assets on `.deb` Installs
+## Method 3: Install via APT Repository
 
-> Note: In `v0.1.1`, `flamingood` serves the dashboard from disk (`ui_dist_dir` in `/etc/flamingoo/flamingood.toml`); compile-time asset embedding (`--features embed-ui`) is not yet wired into `static_assets.rs`.
-
-If you want the web UI served directly by the `.deb`-installed `flamingood`, build `ui/dist` and copy it into a readable directory:
+When a release publishes the signed APT repository to GitHub Pages, use the one-line APT setup:
 
 ```bash
-cd ui && npm ci && npm run build && cd ..
-sudo install -d -o root -g flamingoo -m 0750 /usr/share/flamingoo/ui
-sudo cp -r ui/dist/. /usr/share/flamingoo/ui/
-sudo chown -R root:flamingoo /usr/share/flamingoo/ui
+curl -fsSL https://tushar-codespace.github.io/flamingoo/install-apt.sh | sudo bash
 ```
 
-Then set `ui_dist_dir = "/usr/share/flamingoo/ui"` in `/etc/flamingoo/flamingood.toml` and restart `flamingood.service`.
-
-## Method 2: Install via APT Repository
-
-When a release publishes the signed APT repository to GitHub Pages, configure the keyring and source list:
+Or configure the keyring and source list manually:
 
 ```bash
 APT_BASE_URL="https://tushar-codespace.github.io/flamingoo"
@@ -84,12 +96,12 @@ sudo apt-get install -y flamingoo
 
 Install `flamingood` alone for a controller-only host, or `flamingoo-cli` alone for a remote worker host.
 
-## Method 3: Build and Install from Source
+## Method 4: Build and Install from Source
 
 ```bash
 git clone https://github.com/Tushar-CodeSpace/flamingoo.git
 cd flamingoo
-git checkout v0.1.1   # optional: pin a specific release tag
+git checkout v0.1.2   # optional: pin a specific release tag
 
 # Build binaries and dashboard
 cargo build --release --workspace
@@ -149,34 +161,22 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now flamingood.service
 ```
 
-## Method 4: Build `.deb` Packages Locally
+## Method 5: Build `.deb` Packages Locally
+
+Build all three `.deb` packages (with the web dashboard bundled inside `flamingood`) plus `SHA256SUMS`:
 
 ```bash
-cargo install cargo-deb --locked
+cargo build --release --workspace
 cd ui && npm ci && npm run build && cd ..
-cargo deb -p flamingood --features embed-ui
-cargo deb -p flamingoo-cli
+./scripts/build-deb.sh v0.1.2 amd64 target/release ui/dist dist-deb
 ```
 
-Build the metapackage `.deb`:
+Inspect or install the built packages:
 
 ```bash
-DAEMON_VER="$(dpkg-deb -f target/debian/flamingood_*.deb Version)"
-CLI_VER="$(dpkg-deb -f target/debian/flamingoo-cli_*.deb Version)"
-rm -rf /tmp/flamingoo-meta
-cp -r packaging/metapackage /tmp/flamingoo-meta
-sed -i "s/^Version: .*/Version: ${DAEMON_VER}/" /tmp/flamingoo-meta/DEBIAN/control
-sed -i "s/^Depends: .*/Depends: flamingood (= ${DAEMON_VER}), flamingoo-cli (= ${CLI_VER})/" /tmp/flamingoo-meta/DEBIAN/control
-cp packaging/debian/flamingoo/postinst /tmp/flamingoo-meta/DEBIAN/postinst
-chmod 0755 /tmp/flamingoo-meta/DEBIAN/postinst
-dpkg-deb --root-owner-group --build /tmp/flamingoo-meta "target/debian/flamingoo_${DAEMON_VER}_all.deb"
-```
-
-Inspect the built packages:
-
-```bash
-dpkg-deb -I target/debian/*.deb
-dpkg-deb -c target/debian/*.deb
+dpkg-deb -I dist-deb/*.deb
+dpkg-deb -c dist-deb/*.deb
+sudo ./scripts/install.sh --local-dir dist-deb
 ```
 
 ## Configuring a Remote Worker

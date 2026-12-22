@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-`flamingoo` is currently on the `v0.1.1` release line. Security fixes apply to the `main` branch and the latest tagged release.
+`flamingoo` is currently on the `v0.1.2` release line. Security fixes apply to the `main` branch and the latest tagged release.
 
 ## Reporting a Vulnerability
 

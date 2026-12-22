@@ -3,7 +3,7 @@ set -e
 
 case "$1" in
     configure)
-        if [ -z "$2" ] && [ ! -f /etc/flamingoo-worker/agent.token ]; then
+        if [ ! -f /etc/flamingoo-worker/agent.token ]; then
             WAS_ACTIVE=0
             if systemctl is-active --quiet flamingood.service; then
                 WAS_ACTIVE=1
