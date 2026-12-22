@@ -334,7 +334,385 @@ cargo --version
             .to_string();
             Some(ResolvedAction { script, env })
         }
+        "ansible/ssh-exec" => Some(build_ssh_exec_action(env)),
+        "ansible/ssh-copy" => Some(build_ssh_copy_action(env)),
+        "ansible/module" => Some(build_ansible_module_action(env, None, None)),
+        "ansible/ping" => Some(build_ansible_module_action(
+            env,
+            Some("ansible.builtin.ping"),
+            None,
+        )),
+        "ansible/apt" => Some(build_ansible_apt_action(env)),
+        "ansible/systemd" => Some(build_ansible_systemd_action(env)),
+        "ansible/playbook" => Some(build_ansible_playbook_action(env)),
         _ => None,
+    }
+}
+
+/// Shared shell helper for SSH authentication using secret env var references.
+/// Never passes passwords via CLI flags and always cleans up temporary key/inventory files.
+const SSH_AUTH_PREAMBLE: &str = r#"
+flm_work_tmp="$(mktemp -d "${TMPDIR:-/tmp}/flamingoo-ssh.XXXXXX")"
+chmod 0700 "$flm_work_tmp"
+flm_key_file=""
+flm_inv_file=""
+flm_vars_file=""
+flm_pb_file=""
+flm_cleanup() {
+  rm -rf "$flm_work_tmp"
+}
+trap flm_cleanup EXIT
+
+flm_read_secret_var() {
+  local var_name="$1"
+  if ! printf '%s' "$var_name" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$'; then
+    echo "[ansible] invalid secret variable name '${var_name}'" >&2
+    exit 1
+  fi
+  local val
+  if ! val="$(printenv "$var_name")"; then
+    echo "[ansible] secret '${var_name}' is not available in job env (add it to jobs.<id>.secrets)" >&2
+    exit 1
+  fi
+  printf '%s' "$val"
+}
+
+FLM_HOST="${INPUT_HOST:-}"
+FLM_USER="${INPUT_USER:-}"
+FLM_PORT="${INPUT_PORT:-22}"
+FLM_CONNECT_TIMEOUT="${INPUT_CONNECT_TIMEOUT:-15}"
+FLM_STRICT_HK="${INPUT_STRICT_HOST_KEY_CHECKING:-accept-new}"
+FLM_KEY_SECRET="${INPUT_KEY_SECRET:-}"
+FLM_PASS_SECRET="${INPUT_PASSWORD_SECRET:-}"
+FLM_BECOME="${INPUT_BECOME:-false}"
+FLM_BECOME_PASS_SECRET="${INPUT_BECOME_PASSWORD_SECRET:-}"
+
+if [ -z "$FLM_HOST" ]; then
+  echo "[ansible] missing required 'with.host'" >&2
+  exit 1
+fi
+if [ -z "$FLM_USER" ]; then
+  echo "[ansible] missing required 'with.user'" >&2
+  exit 1
+fi
+if ! printf '%s' "$FLM_PORT" | grep -Eq '^[0-9]+$'; then
+  echo "[ansible] invalid 'with.port' value '${FLM_PORT}'" >&2
+  exit 1
+fi
+if ! printf '%s' "$FLM_CONNECT_TIMEOUT" | grep -Eq '^[0-9]+$'; then
+  echo "[ansible] invalid 'with.connect_timeout' value '${FLM_CONNECT_TIMEOUT}'" >&2
+  exit 1
+fi
+case "$FLM_STRICT_HK" in
+  accept-new|yes|no) ;;
+  *)
+    echo "[ansible] invalid 'with.strict_host_key_checking' (expected accept-new, yes, or no)" >&2
+    exit 1
+    ;;
+esac
+
+FLM_USE_SSHPASS=0
+if [ -n "$FLM_KEY_SECRET" ]; then
+  flm_key_content="$(flm_read_secret_var "$FLM_KEY_SECRET")"
+  flm_key_file="${flm_work_tmp}/id_key"
+  umask 077
+  printf '%s\n' "$flm_key_content" > "$flm_key_file"
+  chmod 0600 "$flm_key_file"
+  unset flm_key_content
+elif [ -n "$FLM_PASS_SECRET" ]; then
+  if ! command -v sshpass >/dev/null 2>&1; then
+    echo "[ansible] 'sshpass' is required for password authentication; install sshpass on the worker or use key_secret" >&2
+    exit 1
+  fi
+  SSHPASS="$(flm_read_secret_var "$FLM_PASS_SECRET")"
+  export SSHPASS
+  FLM_USE_SSHPASS=1
+fi
+"#;
+
+const ANSIBLE_INVENTORY_PREAMBLE: &str = r#"
+flm_require_cmd() {
+  local bin="$1"
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    echo "[ansible] '${bin}' not found on worker; install ansible-core (e.g. sudo apt install ansible)" >&2
+    exit 1
+  fi
+}
+
+flm_inv_file="${flm_work_tmp}/inventory.ini"
+umask 077
+{
+  printf '[targets]\n'
+  OLD_IFS="$IFS"
+  IFS=','
+  for raw_host in $FLM_HOST; do
+    h="$(printf '%s' "$raw_host" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ -n "$h" ]; then
+      printf '%s ansible_host=%s ansible_port=%s ansible_user=%s\n' "$h" "$h" "$FLM_PORT" "$FLM_USER"
+    fi
+  done
+  IFS="$OLD_IFS"
+  printf '\n[targets:vars]\n'
+  printf 'ansible_ssh_common_args=-o StrictHostKeyChecking=%s -o ConnectTimeout=%s -o UserKnownHostsFile=%s/known_hosts\n' "$FLM_STRICT_HK" "$FLM_CONNECT_TIMEOUT" "$flm_work_tmp"
+  if [ -n "$flm_key_file" ]; then
+    printf 'ansible_ssh_private_key_file=%s\n' "$flm_key_file"
+  fi
+} > "$flm_inv_file"
+chmod 0600 "$flm_inv_file"
+
+flm_vars_file="${flm_work_tmp}/extra-secrets.json"
+python3 - "$flm_vars_file" "$FLM_USE_SSHPASS" "$FLM_BECOME_PASS_SECRET" <<'PY'
+import json, os, re, sys
+out_path, use_sshpass, become_var = sys.argv[1], sys.argv[2], sys.argv[3]
+data = {}
+if use_sshpass == "1":
+    data["ansible_ssh_pass"] = os.environ.get("SSHPASS", "")
+if become_var:
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", become_var):
+        sys.stderr.write(f"[ansible] invalid become_password_secret '{become_var}'\n")
+        sys.exit(1)
+    if become_var not in os.environ:
+        sys.stderr.write(f"[ansible] secret '{become_var}' is not available in job env\n")
+        sys.exit(1)
+    data["ansible_become_pass"] = os.environ[become_var]
+fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    json.dump(data, fh)
+PY
+chmod 0600 "$flm_vars_file"
+
+export ANSIBLE_NOCOLOR=1
+export ANSIBLE_FORCE_COLOR=0
+export ANSIBLE_HOST_KEY_CHECKING=False
+if [ "$FLM_STRICT_HK" = "yes" ]; then
+  export ANSIBLE_HOST_KEY_CHECKING=True
+fi
+"#;
+
+fn build_ssh_exec_action(env: BTreeMap<String, String>) -> ResolvedAction {
+    let script = format!(
+        r#"{SSH_AUTH_PREAMBLE}
+if ! command -v ssh >/dev/null 2>&1; then
+  echo "[ansible/ssh-exec] 'ssh' client not found on worker; install openssh-client" >&2
+  exit 1
+fi
+FLM_CMD="${{INPUT_COMMAND:-}}"
+if [ -z "$FLM_CMD" ]; then
+  echo "[ansible/ssh-exec] missing required 'with.command'" >&2
+  exit 1
+fi
+
+SSH_OPTS=(-p "$FLM_PORT" -o "StrictHostKeyChecking=$FLM_STRICT_HK" -o "ConnectTimeout=$FLM_CONNECT_TIMEOUT" -o "UserKnownHostsFile=${{flm_work_tmp}}/known_hosts" -o "BatchMode=yes")
+if [ "$FLM_USE_SSHPASS" -eq 1 ]; then
+  SSH_OPTS=(-p "$FLM_PORT" -o "StrictHostKeyChecking=$FLM_STRICT_HK" -o "ConnectTimeout=$FLM_CONNECT_TIMEOUT" -o "UserKnownHostsFile=${{flm_work_tmp}}/known_hosts")
+fi
+if [ -n "$flm_key_file" ]; then
+  SSH_OPTS+=(-i "$flm_key_file")
+fi
+
+REMOTE_RUNNER="bash -euo pipefail -s"
+if [ "$FLM_BECOME" = "true" ]; then
+  REMOTE_RUNNER="sudo -n bash -euo pipefail -s"
+fi
+
+OLD_IFS="$IFS"
+IFS=','
+for raw_host in $FLM_HOST; do
+  h="$(printf '%s' "$raw_host" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [ -z "$h" ] && continue
+  echo "[ansible/ssh-exec] connecting to ${{FLM_USER}}@${{h}}:${{FLM_PORT}}"
+  if [ "$FLM_USE_SSHPASS" -eq 1 ]; then
+    printf '%s\n' "$FLM_CMD" | sshpass -e ssh "${{SSH_OPTS[@]}}" "${{FLM_USER}}@${{h}}" "$REMOTE_RUNNER"
+  else
+    printf '%s\n' "$FLM_CMD" | ssh "${{SSH_OPTS[@]}}" "${{FLM_USER}}@${{h}}" "$REMOTE_RUNNER"
+  fi
+done
+IFS="$OLD_IFS"
+"#
+    );
+    ResolvedAction {
+        script: script.trim().to_string(),
+        env,
+    }
+}
+
+fn build_ssh_copy_action(env: BTreeMap<String, String>) -> ResolvedAction {
+    let script = format!(
+        r#"{SSH_AUTH_PREAMBLE}
+if ! command -v scp >/dev/null 2>&1; then
+  echo "[ansible/ssh-copy] 'scp' not found on worker; install openssh-client" >&2
+  exit 1
+fi
+FLM_SRC="${{INPUT_SRC:-}}"
+FLM_DEST="${{INPUT_DEST:-}}"
+FLM_RECURSIVE="${{INPUT_RECURSIVE:-false}}"
+if [ -z "$FLM_SRC" ] || [ -z "$FLM_DEST" ]; then
+  echo "[ansible/ssh-copy] 'with.src' and 'with.dest' are required" >&2
+  exit 1
+fi
+
+SCP_OPTS=(-P "$FLM_PORT" -o "StrictHostKeyChecking=$FLM_STRICT_HK" -o "ConnectTimeout=$FLM_CONNECT_TIMEOUT" -o "UserKnownHostsFile=${{flm_work_tmp}}/known_hosts" -o "BatchMode=yes")
+if [ "$FLM_USE_SSHPASS" -eq 1 ]; then
+  SCP_OPTS=(-P "$FLM_PORT" -o "StrictHostKeyChecking=$FLM_STRICT_HK" -o "ConnectTimeout=$FLM_CONNECT_TIMEOUT" -o "UserKnownHostsFile=${{flm_work_tmp}}/known_hosts")
+fi
+if [ -n "$flm_key_file" ]; then
+  SCP_OPTS+=(-i "$flm_key_file")
+fi
+if [ "$FLM_RECURSIVE" = "true" ]; then
+  SCP_OPTS+=(-r)
+fi
+
+OLD_IFS="$IFS"
+IFS=','
+for raw_host in $FLM_HOST; do
+  h="$(printf '%s' "$raw_host" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [ -z "$h" ] && continue
+  echo "[ansible/ssh-copy] copying '${{FLM_SRC}}' to ${{FLM_USER}}@${{h}}:${{FLM_DEST}}"
+  if [ "$FLM_USE_SSHPASS" -eq 1 ]; then
+    sshpass -e scp "${{SCP_OPTS[@]}}" "$FLM_SRC" "${{FLM_USER}}@${{h}}:${{FLM_DEST}}"
+  else
+    scp "${{SCP_OPTS[@]}}" "$FLM_SRC" "${{FLM_USER}}@${{h}}:${{FLM_DEST}}"
+  fi
+done
+IFS="$OLD_IFS"
+"#
+    );
+    ResolvedAction {
+        script: script.trim().to_string(),
+        env,
+    }
+}
+
+fn build_ansible_module_action(
+    mut env: BTreeMap<String, String>,
+    fixed_module: Option<&str>,
+    default_args: Option<&str>,
+) -> ResolvedAction {
+    if let Some(m) = fixed_module {
+        env.insert("FLAMINGOO_ANSIBLE_MODULE".to_string(), m.to_string());
+    }
+    if let Some(a) = default_args {
+        env.entry("FLAMINGOO_ANSIBLE_ARGS".to_string())
+            .or_insert_with(|| a.to_string());
+    }
+
+    let script = format!(
+        r#"{SSH_AUTH_PREAMBLE}
+{ANSIBLE_INVENTORY_PREAMBLE}
+flm_require_cmd ansible
+
+FLM_MODULE="${{FLAMINGOO_ANSIBLE_MODULE:-${{INPUT_MODULE:-}}}}"
+FLM_ARGS="${{FLAMINGOO_ANSIBLE_ARGS:-${{INPUT_ARGS:-}}}}"
+if [ -z "$FLM_MODULE" ]; then
+  echo "[ansible/module] missing required 'with.module' (e.g. ansible.builtin.apt)" >&2
+  exit 1
+fi
+
+ANSIBLE_CMD=(ansible targets -i "$flm_inv_file" -m "$FLM_MODULE" -e "@${{flm_vars_file}}")
+if [ -n "$FLM_ARGS" ]; then
+  ANSIBLE_CMD+=(-a "$FLM_ARGS")
+fi
+if [ "$FLM_BECOME" = "true" ]; then
+  ANSIBLE_CMD+=(--become)
+fi
+if [ "${{INPUT_CHECK:-false}}" = "true" ]; then
+  ANSIBLE_CMD+=(--check)
+fi
+if [ "${{INPUT_DIFF:-false}}" = "true" ]; then
+  ANSIBLE_CMD+=(--diff)
+fi
+if [ -n "${{INPUT_EXTRA_VARS:-}}" ]; then
+  ANSIBLE_CMD+=(-e "$INPUT_EXTRA_VARS")
+fi
+
+echo "[ansible/module] running module '${{FLM_MODULE}}' on '${{FLM_HOST}}'"
+"${{ANSIBLE_CMD[@]}}"
+"#
+    );
+    ResolvedAction {
+        script: script.trim().to_string(),
+        env,
+    }
+}
+
+fn build_ansible_apt_action(mut env: BTreeMap<String, String>) -> ResolvedAction {
+    let name = env.get("INPUT_NAME").cloned().unwrap_or_default();
+    let state = env
+        .get("INPUT_STATE")
+        .cloned()
+        .unwrap_or_else(|| "present".to_string());
+    let update_cache = env
+        .get("INPUT_UPDATE_CACHE")
+        .cloned()
+        .unwrap_or_else(|| "false".to_string());
+    let args = format!("name={name} state={state} update_cache={update_cache}");
+    env.insert("FLAMINGOO_ANSIBLE_ARGS".to_string(), args);
+    build_ansible_module_action(env, Some("ansible.builtin.apt"), None)
+}
+
+fn build_ansible_systemd_action(mut env: BTreeMap<String, String>) -> ResolvedAction {
+    let mut parts = Vec::new();
+    if let Some(name) = env.get("INPUT_NAME").filter(|s| !s.is_empty()) {
+        parts.push(format!("name={name}"));
+    }
+    if let Some(state) = env.get("INPUT_STATE").filter(|s| !s.is_empty()) {
+        parts.push(format!("state={state}"));
+    }
+    if let Some(enabled) = env.get("INPUT_ENABLED").filter(|s| !s.is_empty()) {
+        parts.push(format!("enabled={enabled}"));
+    }
+    if let Some(reload) = env.get("INPUT_DAEMON_RELOAD").filter(|s| !s.is_empty()) {
+        parts.push(format!("daemon_reload={reload}"));
+    }
+    env.insert("FLAMINGOO_ANSIBLE_ARGS".to_string(), parts.join(" "));
+    build_ansible_module_action(env, Some("ansible.builtin.systemd"), None)
+}
+
+fn build_ansible_playbook_action(env: BTreeMap<String, String>) -> ResolvedAction {
+    let script = format!(
+        r#"{SSH_AUTH_PREAMBLE}
+{ANSIBLE_INVENTORY_PREAMBLE}
+flm_require_cmd ansible-playbook
+
+if [ -n "${{INPUT_PLAYBOOK_FILE:-}}" ]; then
+  flm_pb_file="$INPUT_PLAYBOOK_FILE"
+  if [ ! -f "$flm_pb_file" ]; then
+    echo "[ansible/playbook] playbook file not found: '${{flm_pb_file}}'" >&2
+    exit 1
+  fi
+elif [ -n "${{INPUT_PLAYBOOK:-}}" ]; then
+  flm_pb_file="${{flm_work_tmp}}/playbook.yml"
+  printf '%s\n' "$INPUT_PLAYBOOK" > "$flm_pb_file"
+  chmod 0600 "$flm_pb_file"
+else
+  echo "[ansible/playbook] provide either 'with.playbook' or 'with.playbook_file'" >&2
+  exit 1
+fi
+
+PB_CMD=(ansible-playbook -i "$flm_inv_file" -e "@${{flm_vars_file}}" "$flm_pb_file")
+if [ "$FLM_BECOME" = "true" ]; then
+  PB_CMD+=(--become)
+fi
+if [ "${{INPUT_CHECK:-false}}" = "true" ]; then
+  PB_CMD+=(--check)
+fi
+if [ "${{INPUT_DIFF:-false}}" = "true" ]; then
+  PB_CMD+=(--diff)
+fi
+if [ -n "${{INPUT_TAGS:-}}" ]; then
+  PB_CMD+=(--tags "$INPUT_TAGS")
+fi
+if [ -n "${{INPUT_EXTRA_VARS:-}}" ]; then
+  PB_CMD+=(-e "$INPUT_EXTRA_VARS")
+fi
+
+echo "[ansible/playbook] executing playbook on '${{FLM_HOST}}'"
+"${{PB_CMD[@]}}"
+"#
+    );
+    ResolvedAction {
+        script: script.trim().to_string(),
+        env,
     }
 }
 
@@ -347,6 +725,34 @@ pub fn builtin_action_catalog() -> Vec<(&'static str, &'static str)> {
         ("actions/download-artifact@v4", "Restore staged artifacts"),
         ("actions/setup-node@v4", "Verify Node.js / npm runtime"),
         ("dtolnay/rust-toolchain@stable", "Verify Rust toolchain"),
+        (
+            "ansible/ssh-exec@v1",
+            "Run commands on remote hosts via SSH (key or password secret)",
+        ),
+        (
+            "ansible/ssh-copy@v1",
+            "Copy files to remote hosts via SCP (key or password secret)",
+        ),
+        (
+            "ansible/ping@v1",
+            "Verify SSH connectivity and Python via ansible.builtin.ping",
+        ),
+        (
+            "ansible/apt@v1",
+            "Manage Debian/Ubuntu packages via ansible.builtin.apt",
+        ),
+        (
+            "ansible/systemd@v1",
+            "Manage systemd services via ansible.builtin.systemd",
+        ),
+        (
+            "ansible/module@v1",
+            "Run any pre-loaded Ansible module (apt, copy, file, service, shell, ...)",
+        ),
+        (
+            "ansible/playbook@v1",
+            "Run an inline or file-based Ansible playbook over SSH",
+        ),
     ]
 }
 
@@ -421,5 +827,99 @@ mod tests {
         )
         .unwrap();
         assert!(load_action_manifest(dir2.path()).is_err());
+    }
+
+    #[test]
+    fn resolves_ansible_ssh_and_builtin_module_shims_safely() {
+        let cases = [
+            "ansible/ssh-exec@v1",
+            "ansible/ssh-copy@v1",
+            "ansible/ping@v1",
+            "ansible/apt@v1",
+            "ansible/systemd@v1",
+            "ansible/module@v1",
+            "ansible/playbook@v1",
+        ];
+
+        for uses in cases {
+            let mut with = BTreeMap::new();
+            with.insert("host".to_string(), "10.0.0.15,10.0.0.16".to_string());
+            with.insert("user".to_string(), "deploy".to_string());
+            with.insert("key_secret".to_string(), "SSH_PRIVATE_KEY".to_string());
+            with.insert("command".to_string(), "uptime".to_string());
+            with.insert("module".to_string(), "ansible.builtin.file".to_string());
+            with.insert("name".to_string(), "nginx".to_string());
+            with.insert("src".to_string(), "dist/app".to_string());
+            with.insert("dest".to_string(), "/opt/app".to_string());
+            with.insert(
+                "playbook".to_string(),
+                "- hosts: targets\n  tasks:\n    - ping: {}\n".to_string(),
+            );
+
+            let parsed = parse_action_ref(uses).unwrap();
+            let resolved = resolve_builtin_shim(&parsed, &with).unwrap();
+
+            // Dynamic inputs must flow through env vars, never raw script interpolation.
+            assert!(!resolved.script.contains("10.0.0.15"), "{uses}");
+            assert!(!resolved.script.contains("SSH_PRIVATE_KEY"), "{uses}");
+            assert_eq!(
+                resolved.env.get("INPUT_HOST").map(String::as_str),
+                Some("10.0.0.15,10.0.0.16")
+            );
+            assert_eq!(
+                resolved.env.get("INPUT_USER").map(String::as_str),
+                Some("deploy")
+            );
+
+            // Validate generated script syntax with bash -n.
+            let output = std::process::Command::new("bash")
+                .arg("-n")
+                .arg("-c")
+                .arg(&resolved.script)
+                .output()
+                .expect("bash must be available on Linux test host");
+            assert!(
+                output.status.success(),
+                "bash -n failed for {uses}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn ansible_apt_and_systemd_populate_module_env() {
+        let mut apt_with = BTreeMap::new();
+        apt_with.insert("host".to_string(), "srv1".to_string());
+        apt_with.insert("user".to_string(), "ubuntu".to_string());
+        apt_with.insert("name".to_string(), "nginx".to_string());
+        apt_with.insert("state".to_string(), "latest".to_string());
+        apt_with.insert("update_cache".to_string(), "true".to_string());
+        let apt =
+            resolve_builtin_shim(&parse_action_ref("ansible/apt@v1").unwrap(), &apt_with).unwrap();
+        assert_eq!(
+            apt.env.get("FLAMINGOO_ANSIBLE_MODULE").map(String::as_str),
+            Some("ansible.builtin.apt")
+        );
+        assert_eq!(
+            apt.env.get("FLAMINGOO_ANSIBLE_ARGS").map(String::as_str),
+            Some("name=nginx state=latest update_cache=true")
+        );
+
+        let mut svc_with = BTreeMap::new();
+        svc_with.insert("host".to_string(), "srv1".to_string());
+        svc_with.insert("user".to_string(), "ubuntu".to_string());
+        svc_with.insert("name".to_string(), "nginx".to_string());
+        svc_with.insert("state".to_string(), "restarted".to_string());
+        svc_with.insert("enabled".to_string(), "true".to_string());
+        let svc = resolve_builtin_shim(&parse_action_ref("ansible/systemd@v1").unwrap(), &svc_with)
+            .unwrap();
+        assert_eq!(
+            svc.env.get("FLAMINGOO_ANSIBLE_MODULE").map(String::as_str),
+            Some("ansible.builtin.systemd")
+        );
+        assert_eq!(
+            svc.env.get("FLAMINGOO_ANSIBLE_ARGS").map(String::as_str),
+            Some("name=nginx state=restarted enabled=true")
+        );
     }
 }

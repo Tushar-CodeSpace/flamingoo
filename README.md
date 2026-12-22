@@ -34,6 +34,7 @@ Current release line: `v0.1.2` (Linux-first).
 
 - [Install Guide](docs/install.md) — `.deb` release packages, APT repository, building from source, remote worker setup, and configuration reference.
 - [Start and Operate Guide](docs/operations.md) — Starting/stopping services, health checks, admin credentials, first pipeline run, remote agents, backups, and troubleshooting.
+- [SSH and Ansible Automation](docs/automation.md) — Remote SSH execution, SCP copy, pre-loaded Ansible modules (`ping`, `apt`, `systemd`, `module`), and playbooks using encrypted secrets.
 - [Update Guide](docs/update.md) — Upgrading via APT, `.deb`, or source, post-update verification, rollback notes, and uninstalling.
 - [Security Policy](SECURITY.md) — Vulnerability reporting and core security boundaries.
 - [Requirements](REQUIREMENTS.md) — Functional requirements and canonical pipeline YAML specification.
