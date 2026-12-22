@@ -4,17 +4,23 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and publish to the APT repo (e.g. v0.1.2)"
+        required: true
+        type: string
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   build-deb:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -24,10 +30,13 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
       - name: Build Debian packages and checksums
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          ./scripts/build-deb.sh "${GITHUB_REF_NAME}" amd64 target/release ui/dist dist-deb
+          ./scripts/build-deb.sh "${RELEASE_TAG}" amd64 target/release ui/dist dist-deb
       - name: Upload release assets
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -35,34 +44,84 @@ jobs:
             dist-deb/SHA256SUMS
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
           generate_release_notes: true
-      - name: Build and sign APT repository
+      - name: Build and push signed APT repository (gh-pages)
         if: vars.ENABLE_APT_PAGES == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils
-          mkdir -p apt-repo/pool/main/f/flamingoo apt-repo/dists/stable/main/binary-amd64
-          cp dist-deb/*.deb apt-repo/pool/main/f/flamingoo/
-          cp packaging/pages/index.html packaging/pages/install-apt.sh apt-repo/
-          chmod 0755 apt-repo/install-apt.sh
-          (cd apt-repo && dpkg-scanpackages --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages)
-          gzip -k -f apt-repo/dists/stable/main/binary-amd64/Packages
-          apt-ftparchive release apt-repo/dists/stable > apt-repo/dists/stable/Release
-          if [ -n "$APT_GPG_PRIVATE_KEY" ]; then
-            printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
-            gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
-              -abs -o apt-repo/dists/stable/Release.gpg apt-repo/dists/stable/Release
-            gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
-              --clearsign -o apt-repo/dists/stable/InRelease apt-repo/dists/stable/Release
-            gpg --export > apt-repo/flamingoo-archive-keyring.gpg
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "Error: APT_GPG_PRIVATE_KEY secret is empty" >&2
+            exit 1
           fi
-      - name: Upload Pages artifact
-        if: vars.ENABLE_APT_PAGES == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: apt-repo
-      - name: Deploy APT repository to GitHub Pages
-        if: vars.ENABLE_APT_PAGES == 'true'
-        uses: actions/deploy-pages@v4
+
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 0700 "$GNUPGHOME"
+          printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+
+          APT_DIR="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME" "$APT_DIR"' EXIT
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --branch gh-pages --single-branch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$APT_DIR"
+          else
+            git init "$APT_DIR"
+            git -C "$APT_DIR" checkout -b gh-pages
+            git -C "$APT_DIR" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+          git -C "$APT_DIR" config user.name "github-actions[bot]"
+          git -C "$APT_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mkdir -p "$APT_DIR/pool/main/f/flamingoo" "$APT_DIR/dists/stable/main/binary-amd64"
+          cp dist-deb/*.deb "$APT_DIR/pool/main/f/flamingoo/"
+
+          (cd "$APT_DIR" && dpkg-scanpackages --multiversion --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages)
+          gzip -k -f "$APT_DIR/dists/stable/main/binary-amd64/Packages"
+
+          cat > "$APT_DIR/apt-ftparchive.conf" <<'CONF'
+          APT::FTPArchive::Release {
+            Origin "flamingoo";
+            Label "flamingoo";
+            Suite "stable";
+            Codename "stable";
+            Architectures "amd64";
+            Components "main";
+            Description "APT repository for flamingoo (self-hosted CI/CD and automation server)";
+          };
+          CONF
+
+          (cd "$APT_DIR" && apt-ftparchive -c apt-ftparchive.conf release dists/stable > dists/stable/Release)
+          rm -f "$APT_DIR/apt-ftparchive.conf"
+
+          rm -f "$APT_DIR/dists/stable/Release.gpg" "$APT_DIR/dists/stable/InRelease"
+          if [ -n "$APT_GPG_PASSPHRASE" ]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
+              --armor -abs -o "$APT_DIR/dists/stable/Release.gpg" "$APT_DIR/dists/stable/Release"
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
+              --clearsign -o "$APT_DIR/dists/stable/InRelease" "$APT_DIR/dists/stable/Release"
+          else
+            gpg --batch --yes --armor -abs -o "$APT_DIR/dists/stable/Release.gpg" "$APT_DIR/dists/stable/Release"
+            gpg --batch --yes --clearsign -o "$APT_DIR/dists/stable/InRelease" "$APT_DIR/dists/stable/Release"
+          fi
+
+          gpg --batch --yes --armor --export > "$APT_DIR/KEY.gpg"
+          gpg --batch --yes --export > "$APT_DIR/flamingoo-archive-keyring.gpg"
+
+          cp packaging/pages/index.html "$APT_DIR/index.html"
+          cp packaging/pages/install-apt.sh "$APT_DIR/install-apt.sh"
+          chmod 0755 "$APT_DIR/install-apt.sh"
+          touch "$APT_DIR/.nojekyll"
+
+          git -C "$APT_DIR" add -A
+          if git -C "$APT_DIR" diff --cached --quiet; then
+            echo "APT repository already up to date for ${RELEASE_TAG}"
+          else
+            git -C "$APT_DIR" commit -m "Publish APT repository for ${RELEASE_TAG}"
+            git -C "$APT_DIR" push -u origin gh-pages
+          fi
