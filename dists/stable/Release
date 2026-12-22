@@ -1,24 +1,24 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Tue, 22 Dec 2026 11:17:28 +0000
+Date: Tue, 22 Dec 2026 12:30:14 +0000
 Description: APT repository for flamingoo (self-hosted CI/CD and automation server)
 Label: flamingoo
 Origin: flamingoo
 Suite: stable
 MD5Sum:
- 747be63b4a6e116b972fef3aeca4ade5              226 Release
- 38d10f6e9e4d3bb4c9b4f562575fb831             4094 main/binary-amd64/Packages
- 07ba28b43ee4f8a8490cc3c20c22330f             1247 main/binary-amd64/Packages.gz
+ 4b3698dd8ec3ab29c49028cea3ea99f1              226 Release
+ 73e9e4560f4083f973671d2d7ce8c172             6141 main/binary-amd64/Packages
+ b66f54c90de0b4d388b1f6fc16a602df             1583 main/binary-amd64/Packages.gz
 SHA1:
- 5f2e97e958a79b44e3bda0982fdcdf801d06f990              226 Release
- cdaa2c5b3ce15071b851f7841113941dde90769e             4094 main/binary-amd64/Packages
- 302be33e5066aae9e79f1807e5e67fdadc7a0cd8             1247 main/binary-amd64/Packages.gz
+ c112432d35281163eeae4a261ac4c58bd2b729ae              226 Release
+ 05131b7b99b5c655c6ae4c50d67f8e32cfa59fd0             6141 main/binary-amd64/Packages
+ 63d3089dad83832118663327249bce63b0c8ba8b             1583 main/binary-amd64/Packages.gz
 SHA256:
- 68152e50f54cdcfa11f97b896d91fd181bce47e0d7a12fcc2343847a5f758fcd              226 Release
- 068a8831840ef9b005366d551ed0a2da0460d55d2254b3fe0c0542d9dc4bb2e9             4094 main/binary-amd64/Packages
- 551dacb3c4c8b9f9449d1b40aa4ad34338355e70ca8b071e97958245c69e80ea             1247 main/binary-amd64/Packages.gz
+ 4a049b96b029856624d1cd4c0e91d386cef9179329a3f2d338f1551162b73542              226 Release
+ 254e09e81efdb97434dacfdfc64921a0c53052516fb4fb5cb9d93e322435f9c4             6141 main/binary-amd64/Packages
+ edb11f472c155b1bb23de5947f60a325a73a28eecd1c503cd8a5cd9c2a0c57a6             1583 main/binary-amd64/Packages.gz
 SHA512:
- eacbb7aaede3dbd8c652bf3ec4fae73d2aeae9ee77c7fcd5a999a027dbea985d1f3c238bb7601ca6eeef7c271abf421180bbff58f0fbfbc4d9e970a3c3f685a8              226 Release
- 190e3bd441b4075c4e3f02b97204228032afd1ae7c8a31c41a5d7a968ae8c5c7b15f56db74012da836c584a9a483fd9da5da041f1ee79fa78bb7160461864f28             4094 main/binary-amd64/Packages
- 870cced184cf7fdf515d298bb32ced616d01ccdd49bcca9fedcdf754a24f91e315d1fc3be31a177947aa3f29b4be8ad79a74210a2e1abb204496dadcd0b28f9d             1247 main/binary-amd64/Packages.gz
+ e35f0c4a935651e9c11abb3c161a0ecdef84f5f2146fdce3fa1c163e5a1275d8dbab7903e6ca7e365f6202eb88c795ac8d32e5e953a224ebdcb2b821a49d19de              226 Release
+ 5c873dc1e6964a32b3d61f35c92091bea514f1d0236d30a2cafe5d6e66f7502ef8c8e63119d4756ab08387e6b7c1e5468bd497e2ebc33cc7913a103a5c87daec             6141 main/binary-amd64/Packages
+ 758fda1e4b567fdc4f8e4b0778fec7e72a0ae21d296ad150b2b6104de99aeb88cd63e4b20cf119aa1fd2899728782132ee92b81b738391c49df70926b137591a             1583 main/binary-amd64/Packages.gz
