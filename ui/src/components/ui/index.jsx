@@ -90,12 +90,13 @@ export function Badge({ status, variant, dot = false, children, className = "" }
   );
 }
 
-export function StatCard({ label, value, icon: Icon, tone = "" }) {
+export function StatCard({ label, value, hint, icon: Icon, tone = "" }) {
   return (
     <Card className={cx("stat-card", tone && `tone-${tone}`)}>
       <div style={{ minWidth: 0 }}>
         <div className="stat-label">{label}</div>
         <div className="stat-value">{value}</div>
+        {hint ? <div className="stat-hint">{hint}</div> : null}
       </div>
       {Icon ? (
         <div className="stat-icon">

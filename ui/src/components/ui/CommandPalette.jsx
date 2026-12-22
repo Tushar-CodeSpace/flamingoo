@@ -4,6 +4,7 @@ import {
   Archive,
   GitBranch,
   KeyRound,
+  LayoutDashboard,
   Moon,
   Play,
   Search,
@@ -39,6 +40,7 @@ export default function CommandPalette({ open, onClose, onNavigate, onOpenRun, t
 
   const commands = useMemo(() => {
     const base = [
+      { id: "nav-dashboard", group: "Navigate", label: "Overview Dashboard", icon: LayoutDashboard, run: () => onNavigate("dashboard") },
       { id: "nav-pipelines", group: "Navigate", label: "Pipelines", icon: GitBranch, run: () => onNavigate("pipelines") },
       { id: "nav-runs", group: "Navigate", label: "Queue & Runs", icon: Activity, run: () => onNavigate("runs") },
       { id: "nav-artifacts", group: "Navigate", label: "Artifacts", icon: Archive, run: () => onNavigate("artifacts") },
