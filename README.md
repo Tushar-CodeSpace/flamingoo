@@ -6,7 +6,7 @@ It replaces heavy external automation stacks with a single SQLite-backed control
 
 ## Status
 
-Current release line: `v0.1.0` (Linux-first).
+Current release line: `v0.1.1` (Linux-first).
 
 ## Key Features
 

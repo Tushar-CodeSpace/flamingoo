@@ -53,7 +53,7 @@ See [Configuring a Remote Worker](#configuring-a-remote-worker) below to connect
 
 ### Web Dashboard Assets on `.deb` Installs
 
-> Note: In `v0.1.0`, `flamingood` serves the dashboard from disk (`ui_dist_dir` in `/etc/flamingoo/flamingood.toml`); compile-time asset embedding (`--features embed-ui`) is not yet wired into `static_assets.rs`.
+> Note: In `v0.1.1`, `flamingood` serves the dashboard from disk (`ui_dist_dir` in `/etc/flamingoo/flamingood.toml`); compile-time asset embedding (`--features embed-ui`) is not yet wired into `static_assets.rs`.
 
 If you want the web UI served directly by the `.deb`-installed `flamingood`, build `ui/dist` and copy it into a readable directory:
 
@@ -89,7 +89,7 @@ Install `flamingood` alone for a controller-only host, or `flamingoo-cli` alone 
 ```bash
 git clone https://github.com/Tushar-CodeSpace/flamingoo.git
 cd flamingoo
-git checkout v0.1.0   # optional: pin a specific release tag
+git checkout v0.1.1   # optional: pin a specific release tag
 
 # Build binaries and dashboard
 cargo build --release --workspace
