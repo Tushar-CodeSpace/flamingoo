@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Pause, Play, Plus, Server, ShieldOff } from "lucide-react";
+import { Pause, Play, Plus, Server, ShieldOff, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/client.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import {
@@ -53,6 +53,19 @@ export default function RunnersPage() {
     setError("");
     try {
       await apiRequest(`/runners/${id}/${act}`, { method: "POST" });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function removeRunner(runner) {
+    if (!window.confirm(`Delete runner "${runner.name}"? Its token will be revoked permanently.`)) {
+      return;
+    }
+    setError("");
+    try {
+      await apiRequest(`/runners/${runner.id}`, { method: "DELETE" });
       await load();
     } catch (err) {
       setError(err.message);
@@ -172,8 +185,17 @@ export default function RunnersPage() {
                             <Pause size={12} /> Drain
                           </Button>
                         )}
-                        <Button variant="destructive" size="sm" onClick={() => action(r.id, "disable")}>
+                        <Button variant="outline" size="sm" onClick={() => action(r.id, "disable")}>
                           <ShieldOff size={12} /> Disable
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={(r.active_jobs || 0) > 0}
+                          title={(r.active_jobs || 0) > 0 ? "Cannot delete a runner with active jobs" : "Delete runner"}
+                          onClick={() => removeRunner(r)}
+                        >
+                          <Trash2 size={12} /> Delete
                         </Button>
                       </div>
                     </td>

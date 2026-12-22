@@ -305,10 +305,13 @@ pub async fn remove(
             "runner has active jobs".to_string(),
         )));
     }
-    sqlx::query("DELETE FROM runners WHERE id = ?")
+    let res = sqlx::query("DELETE FROM runners WHERE id = ?")
         .bind(rid.as_string())
         .execute(state.db.writer())
         .await?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError(CoreError::NotFound(format!("runner {rid}"))));
+    }
     let _ = append_audit(
         state.db.writer(),
         NewAuditEvent {
