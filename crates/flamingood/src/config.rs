@@ -117,7 +117,12 @@ impl AppConfig {
     /// Loads TOML configuration if `path` exists; otherwise returns validated defaults.
     pub fn load(path: &Path) -> Result<Self, CoreError> {
         let mut cfg = if path.exists() {
-            let raw = std::fs::read_to_string(path)?;
+            let raw = std::fs::read_to_string(path).map_err(|err| {
+                CoreError::Io(std::io::Error::new(
+                    err.kind(),
+                    format!("failed to read config '{}': {err}", path.display()),
+                ))
+            })?;
             toml::from_str::<Self>(&raw)
                 .map_err(|err| CoreError::validation(format!("invalid config TOML: {err}")))?
         } else {

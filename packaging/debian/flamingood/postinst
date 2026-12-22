@@ -10,6 +10,10 @@ case "$1" in
             adduser --system --ingroup flamingoo --home /var/lib/flamingoo --shell /usr/sbin/nologin flamingoo
         fi
         install -d -o root -g flamingoo -m 0750 /etc/flamingoo
+        if [ -f /etc/flamingoo/flamingood.toml ]; then
+            chown root:flamingoo /etc/flamingoo/flamingood.toml
+            chmod 0640 /etc/flamingoo/flamingood.toml
+        fi
         install -d -o flamingoo -g flamingoo -m 0750 /var/lib/flamingoo /var/lib/flamingoo/artifacts /var/lib/flamingoo/logs /var/log/flamingoo
         if [ ! -f /etc/flamingoo/master.key ]; then
             openssl rand -base64 32 > /etc/flamingoo/master.key
