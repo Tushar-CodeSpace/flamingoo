@@ -1,0 +1,52 @@
+Package: flamingoo
+Version: 0.1.2
+Architecture: all
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Depends: flamingood (= 0.1.2), flamingoo-cli (= 0.1.2)
+Filename: pool/main/f/flamingoo/flamingoo_0.1.2_all.deb
+Size: 1098
+MD5sum: 4a163ed1c6260531898bbcd4c4e2220f
+SHA1: 22dfafd911e363811377999be47892934c408407
+SHA256: 59f6026fc0e0141b1678da2cb4c5d41bd13b5b4b62c9c328d2c39a3cc1d53c8e
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: Self-hosted local-first Actions and automation server
+ Meta-package installing flamingood controller daemon and flamingoo-cli worker agent.
+
+Package: flamingoo-cli
+Version: 0.1.2
+Architecture: amd64
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Installed-Size: 6288
+Depends: libc6, ca-certificates, systemd
+Filename: pool/main/f/flamingoo/flamingoo-cli_0.1.2_amd64.deb
+Size: 1724196
+MD5sum: 819d8e05571570977c9f5178ca6afd77
+SHA1: b2dad1fd422649a91705b076ab9ed179be525ddc
+SHA256: d6b33930d7c2febac8f6c4ac8ec8187937a367d1fcca69de4744883bc1d2841e
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: flamingoo CLI client and outbound polling worker agent
+ Command-line client for pipeline validation, run management, secrets, runners,
+ and the flamingoo-agent worker daemon.
+
+Package: flamingood
+Version: 0.1.2
+Architecture: amd64
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Installed-Size: 18336
+Depends: libc6, ca-certificates, openssl, systemd
+Filename: pool/main/f/flamingoo/flamingood_0.1.2_amd64.deb
+Size: 4843526
+MD5sum: 1e583b2716a0b4d03374174a30d0ea7a
+SHA1: a2b842aec94686b277df4209aa0264c88c218b80
+SHA256: fac768a45b3c7331efac1769aa335a5e217014b453cb09c66b23508360172d7e
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: Self-hosted local-first CI/CD controller daemon
+ SQLite-backed automation controller with YAML DAG pipelines, encrypted secrets,
+ indexed NDJSON logs, and bundled web dashboard.
+

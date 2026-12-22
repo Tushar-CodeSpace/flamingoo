@@ -1,0 +1,43 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Tue, 22 Dec 2026 09:27:23 +0000
+Description: APT repository for flamingoo (self-hosted CI/CD and automation server)
+Label: flamingoo
+Origin: flamingoo
+Suite: stable
+MD5Sum:
+ 816526aa8502fb1bb3678949e59be569              226 Release
+ bee8f2dbece03416d19ab9dc418530ca             2047 main/binary-amd64/Packages
+ e8e7370c9be68028c840554e57d63b9a              908 main/binary-amd64/Packages.gz
+SHA1:
+ dad621278b158c37b193d24287095d1cc808fd72              226 Release
+ 2496d265c4d059423563d0e118dc4b24c5ee9145             2047 main/binary-amd64/Packages
+ edf64f9ac4bd22f0811c3aeca3858b40df1f96b0              908 main/binary-amd64/Packages.gz
+SHA256:
+ 7ddc136f827240412e47bb1811144afaca3f44c76a8de9ed4ec169cfdc19970b              226 Release
+ 567236a72fdfc882c3f319de291d9686358bced155508fed205b3344a0368d3e             2047 main/binary-amd64/Packages
+ 6e724eecfbab30654f2eeebbd8bf6beef2520884726360c988183f385f8446a9              908 main/binary-amd64/Packages.gz
+SHA512:
+ 7aeefda2d04cdba3ee30c4cd07e86b66559b781fbde90c40bab2ac8df89977700fd6f163b83840815f598c47579ce1f92b7b1735800a1dfeef4772803896989a              226 Release
+ e0b3e48279108a28541f223ed60c86374c412ecd4c6f9bed7cf1b82fc073b64f36f654fbea06aba275a9d5cc73a3b09681507ae0b0f56030e519082c0f14cf91             2047 main/binary-amd64/Packages
+ 4010e152a2d94623b719078bf1c13e226b26548b05157ff4716f15f19eee3efa091b037ba1fd2d49c9d1a46c71dadf3999cac692f3e1a2bd8784051f6b3d8103              908 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEqe0AgLlfOO7Jp0L++kUM6Mwex6cFAmsqQnwACgkQ+kUM6Mwe
+x6eSChAAxdy8Qj9ee9UbHz/yzCAiYX/WwxgPeJrodwh3af3BMF14Ba23vQ5u4b7c
+mqxJHg4QwwKfz9zDLtaFnmJLxvd/k6nkKK9EUbZANYDxMGBx24/SnhsbjtPS7BuP
+DghHEC50zfZPiU0Kz3ydAXBG1iYcywNj2zBFwzuh3cj3cvlXhFbFEHz1jLa9H0kD
+u5jqZgcSh3iFIRPSCf+xibxf1s2EbtOTZoEvC4F4keTtmzmg/eR/kPe2LdMLO6Yr
+uoZM/vXVAkzC/NDKI7CEGEopxZVjG5B/3P0N5iTMLaY8ovNDLoZLyFVJx78P7hRc
+NT1SBkGKnmt8CuO9NS4x3FYMFdZ7QmyagmGg2pBShslhCI3p9GAaCDnOhlsBHXCM
+Y279Oq9TgQNS6TnmzpfowxnJBASLhlHW9JiXHUGGdlRs/RW1oFa0IaNqRD+H9uzn
+WB8WAYeaQFlQ70KcAS64yZvzzGkg2A08cSIREHPRqQEsBPKPsFWhT7DRep8cWroO
+Ahlsw3sWxjUyETjqkncMgTEnlyMrN6gRi9RKREXNQkxaTYaPIPJeU9g/vSa27LCL
+Rt32EWiwl4yqQmpixfKiBHvVZFVdtaEZn5HXotC2fLB97ToI21y+BU4lXvXIGaq5
+gZd4B9EvVCWlNubr3wGKsF9EAIZQImqNfIVznwU815YWyP1EA3w=
+=P6L6
+-----END PGP SIGNATURE-----
