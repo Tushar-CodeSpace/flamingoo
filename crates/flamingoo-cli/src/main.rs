@@ -60,9 +60,13 @@ enum Command {
         runner_id: Option<String>,
         #[arg(long, env = "FLAMINGOO_AGENT_TOKEN_FILE")]
         token_file: Option<PathBuf>,
-        #[arg(long, default_value = "/var/lib/flamingoo-worker")]
+        #[arg(
+            long,
+            env = "FLAMINGOO_WORKSPACE_ROOT",
+            default_value = "/var/lib/flamingoo-worker"
+        )]
         workspace_root: PathBuf,
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, env = "FLAMINGOO_CONCURRENCY", default_value_t = 2)]
         concurrency: usize,
     },
 }
@@ -114,7 +118,12 @@ enum RunnerAction {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt().init();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
     let cli = Cli::parse();
     let api = ApiClient::new(&cli.server, cli.token.clone());
 

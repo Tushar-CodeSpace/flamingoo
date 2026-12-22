@@ -25,13 +25,18 @@ jobs:
         run: cargo install cargo-deb --locked
       - name: Build Debian packages
         run: |
+          set -euo pipefail
+          PKG_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           cargo deb -p flamingood --features embed-ui
           cargo deb -p flamingoo-cli
           mkdir -p dist-deb
           cp target/debian/*.deb dist-deb/
-          cp packaging/debian/flamingoo.postinst packaging/metapackage/DEBIAN/postinst
-          chmod 0755 packaging/metapackage/DEBIAN/postinst
-          dpkg-deb --build packaging/metapackage dist-deb/flamingoo_0.1.0_all.deb
+          cp -r packaging/metapackage /tmp/flamingoo-meta
+          sed -i "s/^Version: .*/Version: ${PKG_VER}/" /tmp/flamingoo-meta/DEBIAN/control
+          sed -i "s/^Depends: .*/Depends: flamingood (= ${PKG_VER}), flamingoo-cli (= ${PKG_VER})/" /tmp/flamingoo-meta/DEBIAN/control
+          cp packaging/debian/flamingoo/postinst /tmp/flamingoo-meta/DEBIAN/postinst
+          chmod 0755 /tmp/flamingoo-meta/DEBIAN/postinst
+          dpkg-deb --build /tmp/flamingoo-meta "dist-deb/flamingoo_${PKG_VER}_all.deb"
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:

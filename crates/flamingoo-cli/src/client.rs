@@ -1,5 +1,7 @@
 //! Lightweight async HTTP/1.1 JSON client built directly on `hyper` (no `web-sys` dependency).
 
+use std::time::Duration;
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
@@ -10,10 +12,21 @@ use tokio::net::TcpStream;
 
 use flamingoo_core::error::CoreError;
 
+/// Default per-request timeout covering the controller's 25s long-poll window.
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn format_host_header(host: &str, port: Option<u16>) -> String {
+    match port {
+        Some(p) if p != 80 => format!("{host}:{p}"),
+        _ => host.to_string(),
+    }
+}
+
 #[derive(Clone)]
 pub struct ApiClient {
     base_url: String,
     token: Option<String>,
+    timeout: Duration,
 }
 
 impl ApiClient {
@@ -22,6 +35,7 @@ impl ApiClient {
         Self {
             base_url: base,
             token,
+            timeout: DEFAULT_REQUEST_TIMEOUT,
         }
     }
 
@@ -55,7 +69,7 @@ impl ApiClient {
         let scheme = uri.scheme_str().unwrap_or("http");
         if scheme != "http" {
             return Err(CoreError::validation(
-                "flamingoo-cli hyper client supports http:// endpoints (put TLS behind a local proxy or enable rustls feature)",
+                "flamingoo-cli supports http:// endpoints directly; terminate TLS at a local reverse proxy or tunnel",
             ));
         }
         let host = uri
@@ -63,16 +77,23 @@ impl ApiClient {
             .ok_or_else(|| CoreError::validation("server URL missing host"))?;
         let port = uri.port_u16().unwrap_or(80);
         let addr = format!("{host}:{port}");
+        let host_header = format_host_header(host, uri.port_u16());
 
-        let stream = TcpStream::connect(&addr)
+        let timeout = self.timeout;
+        let stream = tokio::time::timeout(timeout, TcpStream::connect(&addr))
             .await
+            .map_err(|_| CoreError::Executor(format!("connect to {addr} timed out")))?
             .map_err(|err| CoreError::Executor(format!("connect to {addr} failed: {err}")))?;
         let io = TokioIo::new(stream);
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
-            .await
-            .map_err(|err| CoreError::Executor(format!("http handshake failed: {err}")))?;
+        let (mut sender, conn) =
+            tokio::time::timeout(timeout, hyper::client::conn::http1::handshake(io))
+                .await
+                .map_err(|_| CoreError::Executor("http handshake timed out".to_string()))?
+                .map_err(|err| CoreError::Executor(format!("http handshake failed: {err}")))?;
         tokio::spawn(async move {
-            let _ = conn.await;
+            if let Err(err) = conn.await {
+                tracing::debug!(error = %err, "http client connection closed with error");
+            }
         });
 
         let payload_bytes = match body {
@@ -83,7 +104,7 @@ impl ApiClient {
         let mut req_builder = Request::builder()
             .method(method)
             .uri(path_and_query)
-            .header(HOST, host);
+            .header(HOST, host_header);
         if !payload_bytes.is_empty() {
             req_builder = req_builder.header(CONTENT_TYPE, "application/json");
         }
@@ -94,17 +115,22 @@ impl ApiClient {
             .body(Full::new(payload_bytes))
             .map_err(|err| CoreError::Executor(format!("request build failed: {err}")))?;
 
-        let resp = sender
-            .send_request(req)
-            .await
-            .map_err(|err| CoreError::Executor(format!("http request failed: {err}")))?;
-        let status = resp.status();
-        let bytes = resp
-            .into_body()
-            .collect()
-            .await
-            .map_err(|err| CoreError::Executor(format!("response read failed: {err}")))?
-            .to_bytes();
+        let (status, bytes) = tokio::time::timeout(timeout, async {
+            let resp = sender
+                .send_request(req)
+                .await
+                .map_err(|err| CoreError::Executor(format!("http request failed: {err}")))?;
+            let status = resp.status();
+            let bytes = resp
+                .into_body()
+                .collect()
+                .await
+                .map_err(|err| CoreError::Executor(format!("response read failed: {err}")))?
+                .to_bytes();
+            Ok::<_, CoreError>((status, bytes))
+        })
+        .await
+        .map_err(|_| CoreError::Executor("http request timed out".to_string()))??;
 
         if status == StatusCode::NO_CONTENT || bytes.is_empty() {
             if status.is_success() {
@@ -124,5 +150,23 @@ impl ApiClient {
             return Err(CoreError::Executor(format!("HTTP {status}: {msg}")));
         }
         Ok(val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_host_header;
+
+    #[test]
+    fn formats_host_header_with_non_default_port() {
+        assert_eq!(
+            format_host_header("127.0.0.1", Some(8080)),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            format_host_header("example.local", Some(80)),
+            "example.local"
+        );
+        assert_eq!(format_host_header("example.local", None), "example.local");
     }
 }

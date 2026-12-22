@@ -7,8 +7,12 @@ Wants=network-online.target
 Type=simple
 User=flamingoo-worker
 Group=flamingoo-worker
+Environment=FLAMINGOO_SERVER=http://127.0.0.1:8080
+Environment=FLAMINGOO_AGENT_TOKEN_FILE=/etc/flamingoo-worker/agent.token
+Environment=FLAMINGOO_WORKSPACE_ROOT=/var/lib/flamingoo-worker
+Environment=FLAMINGOO_CONCURRENCY=2
 EnvironmentFile=-/etc/flamingoo-worker/agent.env
-ExecStart=/usr/bin/flamingoo-cli --server http://127.0.0.1:8080 agent --token-file /etc/flamingoo-worker/agent.token --workspace-root /var/lib/flamingoo-worker
+ExecStart=/usr/bin/flamingoo-cli agent
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30

@@ -48,4 +48,4 @@ assets = [
     ["../../config/flamingood.example.toml", "etc/flamingoo/flamingood.toml", "640"],
 ]
 conf-files = ["/etc/flamingoo/flamingood.toml"]
-maintainer-scripts = "../../packaging/debian/"
+maintainer-scripts = "../../packaging/debian/flamingood/"

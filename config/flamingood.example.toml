@@ -4,6 +4,7 @@ instance_id = "flamingoo-local"
 bind_addr = "127.0.0.1:8080"
 data_dir = "/var/lib/flamingoo"
 log_dir = "/var/log/flamingoo"
+ui_dist_dir = "/usr/share/flamingoo/ui"
 master_key_file = "/etc/flamingoo/master.key"
 
 # Opt-in only: embedded LocalShell shares flamingood's UID and has zero secret isolation.

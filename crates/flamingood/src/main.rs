@@ -140,6 +140,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Zeroizing::new(line.trim().to_string())
                 }
             };
+            if pw.is_empty() {
+                return Err("password must not be empty".into());
+            }
             let hash = hash_password(pw).await?;
             set_setting(database.writer(), "admin_username", &username).await?;
             set_setting(database.writer(), "admin_password_hash", &hash).await?;

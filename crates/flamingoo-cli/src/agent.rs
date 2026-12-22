@@ -99,7 +99,8 @@ pub async fn run_agent(cfg: AgentConfig) -> Result<(), CoreError> {
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
-            _ = tokio::signal::ctrl_c() => {
+            _ = shutdown_signal() => {
+                tracing::info!("agent shutdown signal received");
                 cancel.cancel();
                 break;
             }
@@ -147,10 +148,24 @@ pub async fn run_agent(cfg: AgentConfig) -> Result<(), CoreError> {
 
                                 tokio::spawn(async move {
                                     let lease_token = job.lease_token.clone();
-                                    let ws_dir = ws_j
+                                    let ws_dir = match ws_j
                                         .create_job_workspace(job.run_id, job.job_run_id)
                                         .await
-                                        .unwrap_or_else(|_| ws_j.root().to_path_buf());
+                                    {
+                                        Ok(dir) => dir,
+                                        Err(err) => {
+                                            tracing::error!(
+                                                job_run_id = %jid_str,
+                                                error = %err,
+                                                "failed to create job workspace"
+                                            );
+                                            active_j
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner())
+                                                .remove(&jid_str);
+                                            return;
+                                        }
+                                    };
                                     let (log_tx, mut log_rx) = mpsc::channel(256);
                                     let (handle_tx, _handle_rx) = mpsc::channel(4);
 
@@ -162,22 +177,36 @@ pub async fn run_agent(cfg: AgentConfig) -> Result<(), CoreError> {
                                         while let Some(ev) = log_rx.recv().await {
                                             batch.push(ev);
                                             if batch.len() >= 100 {
-                                                let _ = log_client
+                                                if let Err(err) = log_client
                                                     .post_json(
                                                         &format!("/api/v1/job-runs/{log_jid}/logs"),
                                                         Some(json!({ "lease_token": log_lease, "events": batch })),
                                                     )
-                                                    .await;
+                                                    .await
+                                                {
+                                                    tracing::warn!(
+                                                        job_run_id = %log_jid,
+                                                        error = %err,
+                                                        "failed to upload log batch"
+                                                    );
+                                                }
                                                 batch.clear();
                                             }
                                         }
                                         if !batch.is_empty() {
-                                            let _ = log_client
+                                            if let Err(err) = log_client
                                                 .post_json(
                                                     &format!("/api/v1/job-runs/{log_jid}/logs"),
                                                     Some(json!({ "lease_token": log_lease, "events": batch })),
                                                 )
-                                                .await;
+                                                .await
+                                            {
+                                                tracing::warn!(
+                                                    job_run_id = %log_jid,
+                                                    error = %err,
+                                                    "failed to upload final log batch"
+                                                );
+                                            }
                                         }
                                     });
 
@@ -194,17 +223,46 @@ pub async fn run_agent(cfg: AgentConfig) -> Result<(), CoreError> {
                                         handle_reporter: handle_tx,
                                     };
                                     let report = shell_j.execute(ctx).await;
-                                    let _ = log_task.await;
-
-                                    if let Ok(rep) = report {
-                                        let _ = client_j
-                                            .post_json(
-                                                &format!("/api/v1/job-runs/{jid_str}/complete"),
-                                                Some(json!({ "lease_token": lease_token, "report": rep })),
-                                            )
-                                            .await;
+                                    if let Err(err) = log_task.await {
+                                        tracing::warn!(
+                                            job_run_id = %jid_str,
+                                            error = %err,
+                                            "log uploader task join failed"
+                                        );
                                     }
-                                    let _ = ws_j.remove_workspace(&ws_dir).await;
+
+                                    match report {
+                                        Ok(rep) => {
+                                            if let Err(err) = client_j
+                                                .post_json(
+                                                    &format!("/api/v1/job-runs/{jid_str}/complete"),
+                                                    Some(json!({ "lease_token": lease_token, "report": rep })),
+                                                )
+                                                .await
+                                            {
+                                                tracing::error!(
+                                                    job_run_id = %jid_str,
+                                                    error = %err,
+                                                    "failed to report job completion"
+                                                );
+                                            }
+                                        }
+                                        Err(err) => {
+                                            tracing::error!(
+                                                job_run_id = %jid_str,
+                                                error = %err,
+                                                "job execution failed before completion report"
+                                            );
+                                        }
+                                    }
+                                    if let Err(err) = ws_j.remove_workspace(&ws_dir).await {
+                                        tracing::warn!(
+                                            job_run_id = %jid_str,
+                                            path = %ws_dir.display(),
+                                            error = %err,
+                                            "failed to clean up job workspace"
+                                        );
+                                    }
                                     active_j
                                         .lock()
                                         .unwrap_or_else(|e| e.into_inner())
@@ -223,4 +281,27 @@ pub async fn run_agent(cfg: AgentConfig) -> Result<(), CoreError> {
     }
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            tracing::warn!(error = %err, "failed to listen for ctrl-c");
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
 }

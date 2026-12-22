@@ -31,3 +31,4 @@ assets = [
     ["../../packaging/etc/agent.toml", "etc/flamingoo-worker/agent.toml", "640"],
 ]
 conf-files = ["/etc/flamingoo-worker/agent.toml"]
+maintainer-scripts = "../../packaging/debian/flamingoo-cli/"
