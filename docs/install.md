@@ -161,14 +161,15 @@ cargo deb -p flamingoo-cli
 Build the metapackage `.deb`:
 
 ```bash
-PKG_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+DAEMON_VER="$(dpkg-deb -f target/debian/flamingood_*.deb Version)"
+CLI_VER="$(dpkg-deb -f target/debian/flamingoo-cli_*.deb Version)"
 rm -rf /tmp/flamingoo-meta
 cp -r packaging/metapackage /tmp/flamingoo-meta
-sed -i "s/^Version: .*/Version: ${PKG_VER}/" /tmp/flamingoo-meta/DEBIAN/control
-sed -i "s/^Depends: .*/Depends: flamingood (= ${PKG_VER}), flamingoo-cli (= ${PKG_VER})/" /tmp/flamingoo-meta/DEBIAN/control
+sed -i "s/^Version: .*/Version: ${DAEMON_VER}/" /tmp/flamingoo-meta/DEBIAN/control
+sed -i "s/^Depends: .*/Depends: flamingood (= ${DAEMON_VER}), flamingoo-cli (= ${CLI_VER})/" /tmp/flamingoo-meta/DEBIAN/control
 cp packaging/debian/flamingoo/postinst /tmp/flamingoo-meta/DEBIAN/postinst
 chmod 0755 /tmp/flamingoo-meta/DEBIAN/postinst
-dpkg-deb --build /tmp/flamingoo-meta "target/debian/flamingoo_${PKG_VER}_all.deb"
+dpkg-deb --root-owner-group --build /tmp/flamingoo-meta "target/debian/flamingoo_${DAEMON_VER}_all.deb"
 ```
 
 Inspect the built packages:
