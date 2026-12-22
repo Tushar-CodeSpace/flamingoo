@@ -273,6 +273,19 @@ if [ "$ROLE" = "all" ] || [ "$ROLE" = "controller" ]; then
     fi
 fi
 
+if [ -z "$LOCAL_DIR" ]; then
+    APT_BASE_URL="${FLAMINGOO_APT_URL:-https://tushar-codespace.github.io/flamingoo}"
+    KEYRING_PATH="/etc/apt/keyrings/flamingoo.gpg"
+    LIST_PATH="/etc/apt/sources.list.d/flamingoo.list"
+    if curl -fsSLI "${APT_BASE_URL}/flamingoo-archive-keyring.gpg" >/dev/null 2>&1; then
+        echo "[flamingoo] Configuring signed APT repository for future 'sudo apt upgrade' updates..."
+        mkdir -p /etc/apt/keyrings /etc/apt/sources.list.d
+        curl -fsSL "${APT_BASE_URL}/flamingoo-archive-keyring.gpg" -o "$KEYRING_PATH"
+        chmod 0644 "$KEYRING_PATH"
+        echo "deb [signed-by=${KEYRING_PATH} arch=${ARCH}] ${APT_BASE_URL} stable main" > "$LIST_PATH"
+    fi
+fi
+
 echo ""
 echo "[flamingoo] Installed and running!"
 if [ "$ROLE" = "all" ] || [ "$ROLE" = "controller" ]; then
@@ -288,4 +301,8 @@ elif [ "$ROLE" = "worker" ]; then
     echo "  Next step : configure /etc/flamingoo-worker/agent.token and agent.env, then:"
     echo "              sudo systemctl enable --now flamingoo-agent.service"
 fi
-echo "  Update    : curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sudo bash"
+if [ -f /etc/apt/sources.list.d/flamingoo.list ]; then
+    echo "  Update    : sudo apt update && sudo apt upgrade"
+else
+    echo "  Update    : curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sudo bash"
+fi
