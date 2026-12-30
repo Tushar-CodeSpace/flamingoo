@@ -4,40 +4,40 @@ Hash: SHA512
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Tue, 22 Dec 2026 12:30:14 +0000
+Date: Wed, 30 Dec 2026 17:16:00 +0000
 Description: APT repository for flamingoo (self-hosted CI/CD and automation server)
 Label: flamingoo
 Origin: flamingoo
 Suite: stable
 MD5Sum:
- 4b3698dd8ec3ab29c49028cea3ea99f1              226 Release
- 73e9e4560f4083f973671d2d7ce8c172             6141 main/binary-amd64/Packages
- b66f54c90de0b4d388b1f6fc16a602df             1583 main/binary-amd64/Packages.gz
+ eac0ca4b0ec92285f2bf2643568a2650              226 Release
+ e0454ac5f0fa9f5989d0275692c6f805             8188 main/binary-amd64/Packages
+ 7fec128b493c1bbd0ec315a1ac5ba1b6             1906 main/binary-amd64/Packages.gz
 SHA1:
- c112432d35281163eeae4a261ac4c58bd2b729ae              226 Release
- 05131b7b99b5c655c6ae4c50d67f8e32cfa59fd0             6141 main/binary-amd64/Packages
- 63d3089dad83832118663327249bce63b0c8ba8b             1583 main/binary-amd64/Packages.gz
+ 8c722df2a0d877bebe84a5547edb645417447300              226 Release
+ f267cc71f02fd5dbd1fff2b9043f42da32fb1133             8188 main/binary-amd64/Packages
+ cce6e3b6d5cda5eb15fe78503c6995c4d186bd08             1906 main/binary-amd64/Packages.gz
 SHA256:
- 4a049b96b029856624d1cd4c0e91d386cef9179329a3f2d338f1551162b73542              226 Release
- 254e09e81efdb97434dacfdfc64921a0c53052516fb4fb5cb9d93e322435f9c4             6141 main/binary-amd64/Packages
- edb11f472c155b1bb23de5947f60a325a73a28eecd1c503cd8a5cd9c2a0c57a6             1583 main/binary-amd64/Packages.gz
+ 5a206e73815648bd1e14479250ea7d07d11005e62c3608ce71f6dd750dd40586              226 Release
+ cb95ba2fca382c6c513194ab2a23ffb02287617789e3e592d6b5da5ff97fe71c             8188 main/binary-amd64/Packages
+ 9310ca2530329ea57ab9c5cc856483682378c95ac4683648f0e2ca0acc34847f             1906 main/binary-amd64/Packages.gz
 SHA512:
- e35f0c4a935651e9c11abb3c161a0ecdef84f5f2146fdce3fa1c163e5a1275d8dbab7903e6ca7e365f6202eb88c795ac8d32e5e953a224ebdcb2b821a49d19de              226 Release
- 5c873dc1e6964a32b3d61f35c92091bea514f1d0236d30a2cafe5d6e66f7502ef8c8e63119d4756ab08387e6b7c1e5468bd497e2ebc33cc7913a103a5c87daec             6141 main/binary-amd64/Packages
- 758fda1e4b567fdc4f8e4b0778fec7e72a0ae21d296ad150b2b6104de99aeb88cd63e4b20cf119aa1fd2899728782132ee92b81b738391c49df70926b137591a             1583 main/binary-amd64/Packages.gz
+ 1d6d5662c93cabe022281525bb9904a80e3345ae2ca01d62d2c3695320f4e600778675ad8ce1b433ab310c3c152a4aeb3d055da11b52e93a32635210769ced1f              226 Release
+ 6ca171371af5058c609d40b0fd01b56873a978b3e351c7cc29ef9cdc32f48d65155ac494583994ac04617ea824a5ea5d45328de8f4e34ae573f9c321f2641c2b             8188 main/binary-amd64/Packages
+ e6904dd77508858d2c456005ba76622249cb8e07ff84380f50834e701d0b90d9b10d4b9a4d09e0b56060c6da2d1a46a6e9ddf861b7fc051a8b3e1e8ff8717780             1906 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEqe0AgLlfOO7Jp0L++kUM6Mwex6cFAmsqbVcACgkQ+kUM6Mwe
-x6eqEQ//enVaJLIiIj5C4wuu2oxA2PliqOhyEyWWQgW5TVp76e733vZIxv+qQk+T
-TaClm8MEdBhY3OxGp7i1sdE1thqPAbWxhqfkG5swaIP60mWk+RfXWXzhJ/0tHmpM
-WunViefY3pk7+fP0WeMOsVWrRphHk5PR/LQoYYOfYjNiDFyCo/FHjxwilC6i4jVQ
-F5oWeSrLusAn1vIDPF8xuffYkm3aQP59YO6DacpGfa4bkEdE74/SDe5iJ6ImZKLb
-jrnskhCguG14WZqt8Mlp8QdTSfDnuGbgi2eBApZUhiCU6uKEHsxB8L3Ro5ejRDfb
-Y7TIXUBkPWxvVoCup6hbzOr4meq3J+DFAufOghxoT2b1fuBGfa/qK4D3Fu8HXzaQ
-PvZlP/FYOCXgHiwCl+Fx1/WBXBvcQUoQ+3Sw9yPIjXlA5i5cFUFFDulC80Zw8v58
-rYMVXGuRJoSvg+bso5SuXnB/NVWkdVLKH3ksr8z/xeSQVtoLuUloGZEdwoi4PHFy
-4JsPOzRFbSbJzFxUSH/g+4ccrcVxyJwNoZtdESG5pXN7B4iWrLiZ0JSkD9L95bFC
-QDYK4o6VsxzfP+LwJDVqrIXFzy6HtQkXPAZGxx9LWHpZ0po6pPCimWC8v1vBmUNL
-nVZBruSMyL/y0LAeNyi8xjnpTTHgA8AsC8kQF8VeIL/6/64V9K8=
-=5aE9
+iQIzBAEBCgAdFiEEqe0AgLlfOO7Jp0L++kUM6Mwex6cFAms1PFIACgkQ+kUM6Mwe
+x6cSjA//XPGThUywZJ0wGHo2bJNJiQ96u88ZKDkYtgw4RWohVIUItlY5af6eU05x
+Vt7ego4LHcPn+JrNDLmEyFaWBlShKnZJUHZnzMYlX/lW6+cq9TNbALFUtEpyfVep
+w4GYECaf4BFQzzKOvWoliMFZGgrt8XY98CNAC6q/6Mc45aVpLIxbE3EiI5hq/9tr
+kvVDmjGAEJtBoEEp0UOMxfa1AgCMPq8HgCsoTu4AkqvvmG1FhpUWTA8XipBPtl5w
+psw1vikU+gm5NU4FF9WjvPRLacfLq8UQ/NGHSnWyBaFmnJmjvMvUcmCQTtR7EwOE
+oKFbev+UM36XV5vmmQ12f6uJLMUMPVU9zr2dWH3ZGlVB5FwzwWfwu6zBLWqdMMhr
+3dvG1/yVRNzHrQ8d+0KoIK0RrR9b52Ubsu7IDQaYY8CbJ91kULoQrA4xWfsQKdO4
+C86ddvnQnRg9sfbaTmq1Epq/KmboxQxJFTSC3A5uCWLc5DUMTbup2kMQEx3TWpFJ
+9/LHpYmATHZFHSsxAu0YNg8paENrRBzq0H38VkjcYrxd8eE8+PH0OuU0ObJlytU4
+2G3yzKha3OaU7/EMEdPbW0MGfafRPkDbdwxXBb7ifkWgbQyjajOm6xunEr8wgXrW
+lX/1iA5TKceQHvO1uirgn+7UcQZD+oDueEyHgJysLbTmMxzTRDI=
+=Fuik
 -----END PGP SIGNATURE-----

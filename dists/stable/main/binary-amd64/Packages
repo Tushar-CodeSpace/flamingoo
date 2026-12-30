@@ -46,6 +46,22 @@ Homepage: https://github.com/Tushar-CodeSpace/flamingoo
 Description: Self-hosted local-first Actions and automation server
  Meta-package installing flamingood controller daemon and flamingoo-cli worker agent.
 
+Package: flamingoo
+Version: 0.1.5
+Architecture: all
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Depends: flamingood (= 0.1.5), flamingoo-cli (= 0.1.5)
+Filename: pool/main/f/flamingoo/flamingoo_0.1.5_all.deb
+Size: 1096
+MD5sum: 0a5ce7bcfcc9b45f1aeb99041781bfed
+SHA1: e4474ad17509036a9f362ea57e4f474d7e7acbc3
+SHA256: d8c3f035fe85419551f276768b6ef8ecefd689d1de51cbc48b53ea9ddf3939c6
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: Self-hosted local-first Actions and automation server
+ Meta-package installing flamingood controller daemon and flamingoo-cli worker agent.
+
 Package: flamingoo-cli
 Version: 0.1.2
 Architecture: amd64
@@ -100,6 +116,24 @@ Description: flamingoo CLI client and outbound polling worker agent
  Command-line client for pipeline validation, run management, secrets, runners,
  and the flamingoo-agent worker daemon.
 
+Package: flamingoo-cli
+Version: 0.1.5
+Architecture: amd64
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Installed-Size: 6300
+Depends: libc6, ca-certificates, systemd
+Filename: pool/main/f/flamingoo/flamingoo-cli_0.1.5_amd64.deb
+Size: 1719096
+MD5sum: 74f4c45135a5fbb3b28fe27444031eaa
+SHA1: 84d744f6b16df154ed0fc36c4ace8ed8c4a786aa
+SHA256: 74132507232f1f208309618cda58a1fe5016f970e42d6f050dacd797a858f335
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: flamingoo CLI client and outbound polling worker agent
+ Command-line client for pipeline validation, run management, secrets, runners,
+ and the flamingoo-agent worker daemon.
+
 Package: flamingood
 Version: 0.1.2
 Architecture: amd64
@@ -147,6 +181,24 @@ Size: 4851746
 MD5sum: 95b884e8aad83e5550989fbcee6cd69e
 SHA1: cca31acf16ab002960ecd89b788818b80b9d2f90
 SHA256: fb4d3a272e60b7ce2200e12c1dd7dd71a94cb477a82e902866a591259f4a0566
+Section: devel
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/flamingoo
+Description: Self-hosted local-first CI/CD controller daemon
+ SQLite-backed automation controller with YAML DAG pipelines, encrypted secrets,
+ indexed NDJSON logs, and bundled web dashboard.
+
+Package: flamingood
+Version: 0.1.5
+Architecture: amd64
+Maintainer: Tushar Kanti Acharyya <tushar.codespace@gmail.com>
+Installed-Size: 18308
+Depends: libc6, ca-certificates, openssl, systemd
+Filename: pool/main/f/flamingoo/flamingood_0.1.5_amd64.deb
+Size: 4843146
+MD5sum: 0cdca18f82adeca8fd9c00ea4205125b
+SHA1: a2f1a16735dabc98b949e836c808d12cf30d78fe
+SHA256: 9ad71bd4a9406399d6f363f3a15372aa610e4c8288240c483f337a581a4fb006
 Section: devel
 Priority: optional
 Homepage: https://github.com/Tushar-CodeSpace/flamingoo
