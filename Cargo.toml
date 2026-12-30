@@ -34,7 +34,7 @@ argon2 = "0.5"
 rand = "0.10"
 zeroize = { version = "1", features = ["derive"] }
 aho-corasick = "1"
-cron = "0.12"
+cron = "0.17"
 globset = "0.4"
 walkdir = "2"
 tar = "0.4"
