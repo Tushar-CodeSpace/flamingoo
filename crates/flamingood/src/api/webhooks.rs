@@ -18,6 +18,25 @@ use crate::api::pipelines::resolve_pipeline_id;
 use crate::api::runs::create_run_record;
 use crate::api::{ApiError, AppState};
 
+#[derive(Debug, serde::Deserialize)]
+struct WebhookPayload {
+    #[serde(rename = "ref")]
+    ref_name: Option<String>,
+    action: Option<String>,
+    pull_request: Option<PullRequestPayload>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PullRequestPayload {
+    base: Option<PullRequestBase>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct PullRequestBase {
+    #[serde(rename = "ref")]
+    ref_name: Option<String>,
+}
+
 pub async fn ingress(
     State(state): State<AppState>,
     Path(id_or_slug): Path<String>,
@@ -132,11 +151,11 @@ pub async fn ingress(
         ));
     }
 
-    let payload: Value = serde_json::from_slice(&body)
+    let payload: WebhookPayload = serde_json::from_slice(&body)
         .map_err(|err| CoreError::validation(format!("invalid webhook JSON: {err}")))?;
 
     let ref_name = if event_name == "pull_request" {
-        let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+        let action = payload.action.as_deref().unwrap_or("");
         if !matches!(action, "opened" | "synchronize" | "reopened") {
             return Ok((
                 StatusCode::OK,
@@ -144,16 +163,13 @@ pub async fn ingress(
             ));
         }
         payload
-            .pointer("/pull_request/base/ref")
-            .and_then(Value::as_str)
-            .map(|b| format!("refs/heads/{b}"))
+            .pull_request
+            .and_then(|pull_request| pull_request.base)
+            .and_then(|base| base.ref_name)
+            .map(|branch| format!("refs/heads/{branch}"))
             .unwrap_or_default()
     } else {
-        payload
-            .get("ref")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
+        payload.ref_name.as_deref().unwrap_or("").to_string()
     };
 
     let branch_globs: Vec<String> = branches_json
@@ -214,4 +230,30 @@ pub async fn ingress(
         status,
         Json(json!({ "run_id": run_id.as_string(), "deduplicated": deduplicated })),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_only_supported_webhook_fields() {
+        let push: WebhookPayload =
+            serde_json::from_slice(br#"{"ref":"refs/heads/main","ignored":{"n":1}}"#).unwrap();
+        assert_eq!(push.ref_name.as_deref(), Some("refs/heads/main"));
+
+        let pull_request: WebhookPayload = serde_json::from_slice(
+            br#"{"action":"synchronize","pull_request":{"base":{"ref":"main"}}, "ignored":"value"}"#,
+        )
+        .unwrap();
+        assert_eq!(pull_request.action.as_deref(), Some("synchronize"));
+        assert_eq!(
+            pull_request
+                .pull_request
+                .and_then(|pr| pr.base)
+                .and_then(|base| base.ref_name)
+                .as_deref(),
+            Some("main")
+        );
+    }
 }

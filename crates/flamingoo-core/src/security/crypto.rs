@@ -7,7 +7,6 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use rand::RngCore;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -58,7 +57,7 @@ impl MasterKey {
     /// Generates a fresh random 32-byte master key (used by tests and `init`).
     pub fn generate() -> Self {
         let mut arr = [0u8; KEY_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut arr);
+        rand::fill(&mut arr);
         Self(Zeroizing::new(arr))
     }
 
@@ -118,7 +117,7 @@ impl SecretVault {
         plaintext: &str,
     ) -> Result<EncryptedSecret, CoreError> {
         let mut nonce_bytes = [0u8; NONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+        rand::fill(&mut nonce_bytes);
         let nonce = XNonce::from_slice(&nonce_bytes);
         let aad = Self::aad(secret_id, scope, name);
         let ciphertext = self

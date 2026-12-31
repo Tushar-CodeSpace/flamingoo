@@ -146,7 +146,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let hash = hash_password(pw).await?;
             set_setting(database.writer(), "admin_username", &username).await?;
             set_setting(database.writer(), "admin_password_hash", &hash).await?;
-            println!("admin password updated for '{username}'");
+            println!("admin password updated");
             database.close().await;
             return Ok(());
         }
@@ -174,11 +174,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         set_setting(db.writer(), "admin_password_hash", &hash).await?;
         if used_default {
             tracing::warn!(
-                username = %user,
                 "initialized default admin credentials (admin/admin); change with 'flamingood set-admin-password' before exposing beyond localhost"
             );
         } else {
-            tracing::info!(username = %user, "initialized bootstrap admin credentials from env");
+            tracing::info!("initialized bootstrap admin credentials from env");
         }
     }
 

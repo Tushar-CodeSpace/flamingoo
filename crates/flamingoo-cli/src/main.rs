@@ -223,7 +223,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             SecretAction::Rm { secret_id } => {
                 api.delete(&format!("/api/v1/secrets/{secret_id}")).await?;
-                println!("deleted {secret_id}");
+                println!("deleted secret");
             }
         },
         Command::Runner { action } => match action {
