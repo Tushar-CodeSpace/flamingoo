@@ -48,6 +48,8 @@ pub struct HeartbeatReq {
     pub host_info: Option<Value>,
 }
 
+const MAX_HEARTBEAT_ACTIVE_JOB_IDS: usize = 1024;
+
 #[derive(Debug, Deserialize)]
 pub struct CompleteReq {
     pub lease_token: String,
@@ -403,6 +405,11 @@ pub async fn heartbeat(
     if authed_runner != path_runner {
         return Err(ApiError(CoreError::Unauthorized(
             "runner id mismatch".to_string(),
+        )));
+    }
+    if req.active_job_ids.len() > MAX_HEARTBEAT_ACTIVE_JOB_IDS {
+        return Err(ApiError(CoreError::validation(
+            "heartbeat contains too many active job ids",
         )));
     }
 

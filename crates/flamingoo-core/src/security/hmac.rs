@@ -1,7 +1,6 @@
 //! Constant-time HMAC-SHA256 webhook signature checks and bearer token helpers.
 
 use hmac::{Hmac, Mac};
-use rand::RngCore;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -37,7 +36,7 @@ pub fn verify_webhook_signature(secret: &str, raw_body: &[u8], header_value: &st
 /// Generates a prefixed CSPRNG bearer token (e.g., `flg_` for API, `flr_` for runners).
 pub fn generate_token(prefix: &str) -> Result<Zeroizing<String>, CoreError> {
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::fill(&mut bytes);
     Ok(Zeroizing::new(format!("{prefix}{}", hex::encode(bytes))))
 }
 
